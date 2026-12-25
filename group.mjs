@@ -73,18 +73,31 @@ async function limit(db,kind,period,max,now=Date.now()){
 export async function generate(key,provider,payload) {
  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),45000)
  const call=async (route,body)=>{
-  const res=await provider('https://api.deepseek.com/'+route,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
-   redirect:'error',signal:abort.signal,body:body?JSON.stringify(body):undefined})
+  // Our Workers compatibility date only supports manual/follow. Never forward
+  // credentials to a redirect destination. All non-2xx responses fail below.
+  let res
+  try{
+   res=await provider('https://api.deepseek.com/'+route,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+    redirect:'manual',signal:abort.signal,body:body?JSON.stringify(body):undefined})
+  }catch(e){
+   if(abort.signal.aborted||e?.name==='AbortError')throw safe(504,'分身回复超时了')
+   throw safe(502,'暂时连不上分身')
+  }
+  if(res.status===401||res.status===403)throw safe(503,'分身连接失败，请让择好检查服务授权')
   if(res.status===402)throw safe(503,'家用服务余额不足')
   if(res.status===429)throw safe(429,'服务有点忙，稍后再试')
   if(!res.ok)throw safe(502,'模型服务暂时不可用')
-  return res.json()
+  try{return await res.json()}catch{
+   if(abort.signal.aborted)throw safe(504,'分身回复超时了')
+   throw safe(502,'暂时没收到完整回复')
+  }
  }
  try{
   const balance=await call('user/balance')
-  if(balance.is_available!==true||!balance.balance_infos?.some(b=>Number(b.total_balance)>0))throw safe(503,'未确认可用余额，已暂停 AI 回复')
+  if(balance?.is_available!==true||!Array.isArray(balance.balance_infos)||!balance.balance_infos.some(b=>Number(b?.total_balance)>0))throw safe(503,'未确认可用余额，已暂停 AI 回复')
   const out=await call('chat/completions',payload)
-  const choice=out.choices?.[0],reply=choice?.message?.content?.trim()
+  const choice=out?.choices?.[0],content=choice?.message?.content
+  const reply=typeof content==='string'?content.trim():''
   if(!reply || reply.length>680 || choice.finish_reason!=='stop' || /<\/?think|reasoning_content/i.test(reply))throw safe(502,'暂时没收到完整回复')
   return finishReply(reply)
  }finally{clearTimeout(timer)}
@@ -141,7 +154,7 @@ async function chat(db,env,who,data,provider,voice) {
   return json({ok:true})
  }catch(e){
   await db.run('UPDATE messages SET lease=0 WHERE id=? AND lease=?',slot.id,slot.lease)
-  throw e
+  throw safe(e.publicMessage?e.status:502,'消息已发出，'+(e.publicMessage||'分身暂时没回上'))
  }
 }
 export function api({db,env,avatar,provider=fetch,voice}){
@@ -195,8 +208,15 @@ export function api({db,env,avatar,provider=fetch,voice}){
      if((before&&after)||!Number.isSafeInteger(cursor)||cursor<0)throw safe(400,'无法读取该段聊天')
      const history=after?'WHERE id>? ORDER BY id ASC':before?'WHERE id<? ORDER BY id DESC':'ORDER BY id DESC'
      const extra=voice&&db.storeReply?', EXISTS (SELECT 1 FROM voice_notes WHERE message_id=messages.id) AS note':''
-     const rows=await db.all('SELECT id,text,at,author'+extra+' FROM messages '+history+' LIMIT 41',...(after||before?[cursor]:[]))
+     // Only return a retry handle to the original author, never to observers.
+     // Reopening or paging through the chat must not trigger a model request.
+     const recovery=!viewing&&!after
+     const retry=recovery?`, CASE WHEN author=? AND done=0 AND lease<? AND text<>''
+      AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.reply_to=messages.id)
+      THEN nonce END AS retryNonce`:''
+     const rows=await db.all('SELECT id,text,at,author'+extra+retry+' FROM messages '+history+' LIMIT 41',...(recovery?[who,now]:[]),...(after||before?[cursor]:[]))
      const messages=rows.slice(0,40)
+     if(recovery)for(const m of messages)if(!m.retryNonce)delete m.retryNonce
      if(extra){
       let available=false
       if(messages.some(m=>m.note))try{available=(await voice.status()).tts===true}catch{}

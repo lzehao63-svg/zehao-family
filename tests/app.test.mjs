@@ -321,3 +321,69 @@ test('without a cloud key the family can exchange messages without impersonated 
  assert.deepEqual(shared.messages.map(x=>x.text),['你吃饭了吗'])
  assert.equal(a.calls.length,0)
 })
+test('Worker-compatible requests never follow redirects or return raw provider errors',async t=>{
+ let failure='redirect-balance'
+ const seen=[]
+ const a=await setup(t,{provider:async (url,options)=>{
+   const route=url.endsWith('/balance')?'balance':'chat'
+   seen.push([route,options.redirect])
+   if(failure==='redirect-'+route)return Response.redirect('https://example.invalid/must-not-follow',307)
+   if(route==='balance')return balance()
+   if(failure==='timeout')throw new DOMException('internal info','AbortError')
+   if(failure==='network')throw Error('internal info')
+   if(failure==='json')return new Response('internal info')
+   return answer()
+ }})
+ const d=(await a.login()).cookie,n=token()
+ for(const [mode,status,reason] of [['redirect-balance',502,/不可用/],['redirect-chat',502,/不可用/],['timeout',504,/超时/],['network',502,/连不上/],['json',502,/完整回复/]]){
+   failure=mode
+   const res=await a.say(d,'今天院里的豆角结了好多',n)
+   assert.equal(res.status,status)
+   assert.match(res.body.error,reason)
+   assert.match(res.body.error,/消息已发出/)
+   assert.doesNotMatch(res.body.error,/internal info|example\.invalid/)
+ }
+ assert.ok(seen.every(([,mode])=>mode==='manual'))
+ assert.deepEqual(seen.map(([route])=>route),['balance',...Array(4).fill(['balance','chat']).flat()])
+})
+test('reopening after a failed reply offers just the sender a manual, idempotent retry',async t=>{
+ let offline=true
+ const a=await setup(t,{provider:async url=>url.endsWith('/balance')?balance():offline?new Response('',{status:503}):answer()})
+ const m=(await a.login(1)).cookie,d=(await a.login()).cookie,v=(await a.login(2)).cookie
+ const text='阳台的花又开了',n=token()
+ assert.equal((await a.say(m,text,n)).status,502)
+ const history=async c=>(await a.request('messages',null,c)).body
+ const original=await history(m)
+ assert.equal(original.messages[0].retryNonce,n)
+ assert.equal((await a.say(d,'在吗')).status,200)
+ const later=await history(m)
+ assert.equal(later.messages[0].retryNonce,n)
+ assert.ok(later.messages.slice(1).every(m=>!m.retryNonce))
+ assert.equal((await a.request('messages?before='+later.messages[1].id,null,m)).body.messages[0].retryNonce,n)
+ for(const c of [d,v])assert.ok(!JSON.stringify(await history(c)).includes(n))
+ assert.ok(!JSON.stringify((await a.request('messages?after=0',null,m)).body).includes(n))
+ assert.equal(a.calls.length,2)
+ offline=false
+ for(let i=0;i<2;i++)assert.equal((await a.say(m,text,original.messages[0].retryNonce)).status,200)
+ const after=await history(m)
+ assert.ok(!JSON.stringify(after).includes(n))
+ assert.deepEqual(after.messages.map(m=>m.author),['mom','dad','ai','ai'])
+ assert.equal(a.calls.length,4)
+})
+test('ordinary homecoming questions stay short, avoid invented dates and work offline',async t=>{
+ const a=await setup(t,{provider:()=>{throw Error('unexpected model request')}}),m=(await a.login(1)).cookie
+ for(const text of ['今晚回来吃饭不','回家吃晚饭吗','你过年啥时候回来啊','过年几号回家','放假啥前儿回','春节能回来不','你今晚几点到家']){
+  assert.equal((await a.say(m,text)).status,200,text)
+  const last=(await a.request('messages',null,m)).body.messages.at(-1)
+  assert.equal(last.author,'ai')
+  assert.equal(last.text,demoReply(text))
+  assert.doesNotMatch(last.text,/电话|确定了|一定回|[0-9]|初[一二三四五]/)
+  assert.ok(last.text.length<16)
+ }
+ assert.equal(a.calls.length,0)
+ for(const other of ['你爸过年啥时候回','你明天想吃啥','春节怎么回消息'])assert.equal(guard(other),'')
+ assert.match(guard('过年回家前先给我转账'),/别转钱/)
+ assert.match(guard('回来吃饭不 我胸口疼'),/急救/)
+ const {finishReply}=await import('../persona.mjs')
+ for(const text of ['我腊月二十八回去','我初三回去','明天晚上回来','我周五回家'])assert.doesNotMatch(finishReply(text),/回[家去来]/)
+})

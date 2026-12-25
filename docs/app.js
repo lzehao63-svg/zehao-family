@@ -382,7 +382,7 @@ function voiceBubble(content,id,text){
   }
   state('idle')
 }
-function message({id,text,author,at,image,voice:isVoice},animate){
+function message({id,text,author,at,image,voice:isVoice,retryNonce},animate){
   const own=author===session, row=element('article','row'+(own?' me':'')+(animate?' new':''))
   row.dataset.id=id
   row.dataset.at=at
@@ -409,6 +409,18 @@ function message({id,text,author,at,image,voice:isVoice},animate){
   }else if(text==='图片已删除') content.append(element('p','deleted',text))
   else if(!readOnly() && !demo && voice && author==='ai' && isVoice===true)voiceBubble(content,id,text)
   else content.append(textBubble(id,text,author))
+  if(own && retryNonce && !readOnly()){
+    const again=button('重试回复',async()=>{
+      if(current||recording||!synced)return
+      if(failed){notice('请先处理底部的重试提示');return}
+      again.disabled=true
+      try{
+        if(await send({text,nonce:retryNonce},null,true))again.hidden=true
+      }finally{again.disabled=false}
+    },'RotateCcw','retryReply')
+    again.setAttribute('aria-label','让分身重新回复这条消息')
+    content.append(again)
+  }
   row.setAttribute('aria-label',displayName(author))
   row.append(time,avatar(author),content)
   return row
@@ -592,7 +604,13 @@ function nonce(){
   return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
 }
 function clearFailure(){failed=null;$('failure').hidden=true;$('reason').textContent=''}
-async function send(retry,image){
+function showFailure(task,reason){
+  failed=task
+  const label=task.image?'图片':task.text.slice(0,20)+(task.text.length>20?'…':'')
+  $('reason').textContent=reason.replace(/[。！]$/,'')+'。「'+label+'」'
+  $('failure').hidden=false
+}
+async function send(retry,image,inline=false){
   if(!session || readOnly() || !synced || current || recording) return
   const task=retry || (image?{image,nonce:nonce()}:{text:input.value.trim(),nonce:nonce()})
   if(!task.text&&!task.image) return
@@ -608,20 +626,21 @@ async function send(retry,image){
   tray(false)
   updateInput()
   scrollDown()
+  if(inline)notice()
   if(task.image)notice('正在发送图片…',1400)
   const tick=setTimeout(refresh,300)
   try{
     await api(task.image?'image':'chat',task)
+    return true
   }catch(e){
     if(current!==task) return
-    failed=task
-    $('reason').textContent=e.message.replace(/[。！]$/,'')+'。重试「'+(task.image?'图片':task.text.slice(0,20)+(task.text.length>20?'…':''))+'」'
-    $('failure').hidden=false
+    if(inline)notice(e.message,5200)
+    else showFailure(task,e.message)
   }finally{
     clearTimeout(tick)
     if(current===task){
       current=null
-      notice()
+      if(!inline)notice()
       updateInput()
       refresh()
     }
