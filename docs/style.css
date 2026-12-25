@@ -126,7 +126,7 @@ dialog.leaving,dialog.leaving::backdrop,.leaving{animation:exit .17s ease both}
  .row>img{width:34px;height:34px}
  .row>div{max-width:82%}
  .bubble{padding:10px 14px}
- dialog{margin:auto 0 0;width:100vw;border-radius:26px 26px 0 0;padding:20px 22px calc(18px + env(safe-area-inset-bottom,0px));max-height:85dvh}
+ dialog{margin:auto 0 0;width:100vw;max-width:none;border-radius:26px 26px 0 0;padding:20px 22px calc(18px + env(safe-area-inset-bottom,0px));max-height:min(85dvh,var(--vh,85dvh))}
 }
 @media(max-height:685px){
  .picture{width:min(22vh,160px)}

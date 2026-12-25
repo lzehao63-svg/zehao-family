@@ -251,7 +251,7 @@ async function send(text,retry=false) {
     if (!reply?.trim()) throw new Error('没收到完整回复，请重试')
     wait.remove()
     const row=render('reply',reply)
-    if (/想你|想他|想儿子|挂念|想择好|转告|转达|带个话|打电话|不回消息|回家|回来/.test(text)) {
+    if (/想你|想他|想儿子|挂念|想择好|转告|转达|带个话|打电话|不回消息|回家|回来/.test(text) || /问问他本人|给他发微信/.test(reply)) {
       row.querySelector('.controls').append(button('写给择好',()=>draft(text),'NotebookPen'))
     }
     topic=topicFor(text,topic)
@@ -373,6 +373,21 @@ if (family) {
   $('status').textContent='家用版 · DeepSeek 思考模式 · AI 回复'
   login()
 }
-window.addEventListener('pagehide',()=>{stopReading();stopMic();cancel();chat.replaceChildren();input.value='';topic='';turn=0;failed=null;showChat(false)})
+window.addEventListener('pagehide',()=>{
+  clearTimeout(closeTimer)
+  sheet.close()
+  panel.replaceChildren()
+  setRead(false)
+  stopMic()
+  cancel()
+  notice()
+  chat.replaceChildren()
+  input.value=''
+  updateInput()
+  topic=''
+  turn=0
+  failed=null
+  showChat(false)
+})
 window.addEventListener('pageshow',e=>{if(e.persisted && family){session=false;login()}})
 updateInput()
