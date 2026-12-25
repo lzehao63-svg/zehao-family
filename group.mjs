@@ -14,6 +14,10 @@ export async function pair(db,secret,who,phone,code,until) {
  if(!ME.has(who)||!/^1[3-9]\d{9}$/.test(phone)||!/^\d{12}$/.test(code))throw Error('配对配置无效')
  await db.run('INSERT INTO members(who,challenge,until_ms) VALUES(?,?,?) ON CONFLICT(who) DO UPDATE SET challenge=excluded.challenge,until_ms=excluded.until_ms,session=NULL,expires=NULL',who,proof(secret,phone,code),until)
 }
+export async function pairViewer(db,secret,code,until){
+ if(!/^\d{12}$/.test(code))throw Error('查看码格式无效')
+ await db.run('INSERT INTO family_viewer(slot,challenge,until_ms) VALUES(1,?,?) ON CONFLICT(slot) DO UPDATE SET challenge=excluded.challenge,until_ms=excluded.until_ms,session=NULL,expires=NULL',proof(secret,'viewer',code),until)
+}
 export const headers={
  'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
  'Content-Security-Policy':"frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
@@ -74,7 +78,7 @@ async function remember(db,who,text){
 async function chat(db,env,who,data,provider,voice) {
  if(typeof data.text!=='string'||!data.text.trim()||data.text.length>600||typeof data.nonce!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(data.nonce)||Object.keys(data).some(k=>!['text','nonce'].includes(k)))throw safe(400,'消息格式无效或超过 600 字')
  const t=data.text.trim(),now=Date.now()
- if(confidential(t)||t.includes(env.DEEPSEEK_API_KEY)||t.includes(env.FAMILY_SECRET))throw safe(400,'请不要把号码、配对码或密钥发进群')
+ if(confidential(t)||(env.DEEPSEEK_API_KEY&&t.includes(env.DEEPSEEK_API_KEY))||t.includes(env.FAMILY_SECRET))throw safe(400,'请不要把号码、配对码或密钥发进群')
  if(writesMemory(t)&&(!memoryText(t)||memoryText(t).length>120||!memorySafe(memoryText(t))))throw safe(400,'请只记普通家事，最多 120 字，不要包含隐私或密码')
  const existing=await db.first('SELECT id,text,done FROM messages WHERE author=? AND nonce=?',who,data.nonce)
  if(existing && existing.text!==t)throw safe(409,'这条消息已变更，请重新发送')
@@ -84,6 +88,13 @@ async function chat(db,env,who,data,provider,voice) {
  if(!slot)return json({ok:true})
  try{
   let answer=''
+  if(!env.DEEPSEEK_API_KEY){
+    // A private family room can function before the owner adds a fresh model key.
+    // Never fabricate AI messages or send private text to a public demo.
+    if(writesMemory(t))await remember(db,who,memoryText(t))
+    await db.run('UPDATE messages SET done=1,lease=0 WHERE id=? AND lease=?',slot.id,slot.lease)
+    return json({ok:true})
+  }
   if(wantsVoice(t)){
     answer=(who==='mom'?'妈':'爸')+' 我在呢'
   }else if(writesMemory(t)){
@@ -112,7 +123,7 @@ async function chat(db,env,who,data,provider,voice) {
  }
 }
 export function api({db,env,avatar,provider=fetch,voice}){
- if(!env.DEEPSEEK_API_KEY||typeof env.FAMILY_SECRET!=='string'||env.FAMILY_SECRET.length<32||!Number.isSafeInteger(Number(env.DAILY_LIMIT||80))||Number(env.DAILY_LIMIT||80)<1||Number(env.DAILY_LIMIT||80)>500)throw Error('家庭服务未完成配置')
+ if((!env.DEEPSEEK_API_KEY&&env.ALLOW_CHAT_ONLY!=='1')||typeof env.FAMILY_SECRET!=='string'||env.FAMILY_SECRET.length<32||!Number.isSafeInteger(Number(env.DAILY_LIMIT||80))||Number(env.DAILY_LIMIT||80)<1||Number(env.DAILY_LIMIT||80)>500)throw Error('家庭服务未完成配置')
  const site=new URL(env.SITE_ORIGIN),secure=site.protocol==='https:'
  if((!secure&&!(site.protocol==='http:'&&site.hostname==='127.0.0.1'))||site.href!==site.origin+'/')throw Error('请配置独立 HTTPS 域名或本机回环地址')
  const name=secure?'__Host-zehao':'zehaoLocal',attrs='; Path=/; HttpOnly; SameSite=Strict'+(secure?'; Secure':'')
@@ -121,6 +132,17 @@ export function api({db,env,avatar,provider=fetch,voice}){
    const url=new URL(req.url),path=url.pathname,now=Date.now(),post=req.method==='POST'
    if(url.origin!==site.origin || (post&&req.headers.get('origin')!==site.origin) || req.headers.get('sec-fetch-site')==='cross-site')throw safe(403,'请从家庭网址打开')
    if(!post&&req.method!=='GET')throw safe(405,'请求方法不支持')
+   if(path==='/api/viewer-login' && post){
+    const data=await read(req)
+    await limit(db,'viewer-login',300000,8)
+    const {code}=data
+    const bad=()=>safe(401,'查看码不匹配或已失效，请在本机重新生成')
+    if(Object.keys(data).length!==1||typeof code!=='string'||!/^\d{12}$/.test(code))throw bad()
+    const token='v.'+randomBytes(32).toString('base64url')
+    const row=await db.first('UPDATE family_viewer SET challenge=NULL,until_ms=0,session=?,expires=? WHERE slot=1 AND challenge=? AND until_ms>? RETURNING slot',hash(token),now+30*day,proof(env.FAMILY_SECRET,'viewer',code),now)
+    if(!row)throw bad()
+    return json({me:'viewer',...(!env.DEEPSEEK_API_KEY?{chatOnly:true}:{})},200,name+'='+token+'; Max-Age=2592000'+attrs)
+   }
    if(path==='/api/login' && post){
     const {phone,code}=await read(req)
     await limit(db,'login',300000,15)
@@ -128,15 +150,21 @@ export function api({db,env,avatar,provider=fetch,voice}){
     const token=randomBytes(32).toString('base64url')
     const m=await db.first('UPDATE members SET challenge=NULL,until_ms=0,session=?,expires=? WHERE challenge=? AND until_ms>? RETURNING who',hash(token),now+30*day,proof(env.FAMILY_SECRET,phone,code),now)
     if(!m) throw authError()
-    return json({me:m.who},200,name+'='+token+'; Max-Age=2592000'+attrs)
+    return json({me:m.who,...(!env.DEEPSEEK_API_KEY?{chatOnly:true}:{})},200,name+'='+token+'; Max-Age=2592000'+attrs)
    }
    const token=(req.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(s=>s.startsWith(name+'='))?.slice(name.length+1)
    if(!token)throw locked()
-   const person=await db.first('SELECT who FROM members WHERE session=? AND expires>?',hash(token),now)
+   const viewing=token.startsWith('v.')
+   const person=viewing
+     ?await db.first("SELECT 'viewer' AS who FROM family_viewer WHERE slot=1 AND session=? AND expires>?",hash(token),now)
+     :await db.first('SELECT who FROM members WHERE session=? AND expires>?',hash(token),now)
    if(!person)throw locked()
    const who=person.who
+   if(viewing && !(post ? path==='/api/logout' :
+       ['/api/session','/api/messages','/api/avatar'].includes(path)||/^\/api\/image\/\d+$/.test(path)))
+      throw safe(403,'只读账号仅能查看家庭群消息和照片')
    if(!post){
-    if(path==='/api/session')return json({me:who})
+    if(path==='/api/session')return json({me:who,...(!env.DEEPSEEK_API_KEY?{chatOnly:true}:{})})
     if(path==='/api/voice-status')return json(await voice?.status?.()||{asr:false,tts:false})
     if(/^\/api\/image\/\d+$/.test(path))return await getPhoto(db,Number(path.slice(11)),headers)
     if(path==='/api/avatar')return new Response(await avatar(),{headers:{...headers,'Content-Type':'image/png'}})
@@ -158,12 +186,12 @@ export function api({db,env,avatar,provider=fetch,voice}){
       }
      }
      const pending=!!await db.first('SELECT 1 AS active FROM messages WHERE lease>? LIMIT 1',now)
-     return json({messages:after?messages:messages.reverse(),hasMore:rows.length>40,pending,removedImages:await present(db,messages)})
+     return json({chatOnly:!env.DEEPSEEK_API_KEY,messages:after?messages:messages.reverse(),hasMore:rows.length>40,pending,removedImages:await present(db,messages)})
     }
    }else{
     const data=await read(req)
     if(path==='/api/logout'){
-     await db.run('UPDATE members SET session=NULL,expires=NULL WHERE session=?',hash(token))
+     await db.run(viewing?'UPDATE family_viewer SET session=NULL,expires=NULL WHERE session=?':'UPDATE members SET session=NULL,expires=NULL WHERE session=?',hash(token))
      return json({ok:true},200,name+'=; Max-Age=0'+attrs)
     }
     if(path==='/api/image'){
@@ -190,7 +218,7 @@ export function api({db,env,avatar,provider=fetch,voice}){
     if(path==='/api/memories'){
      await limit(db,'memory-'+who,60000,15)
      const t=typeof data.text==='string'?data.text.trim():''
-     if(t.includes(env.DEEPSEEK_API_KEY)||t.includes(env.FAMILY_SECRET))throw safe(400,'不要记录密钥')
+     if((env.DEEPSEEK_API_KEY&&t.includes(env.DEEPSEEK_API_KEY))||t.includes(env.FAMILY_SECRET))throw safe(400,'不要记录密钥')
      await remember(db,who,t)
      return json({ok:true})
     }

@@ -26,3 +26,8 @@ CREATE INDEX IF NOT EXISTS photo_removals ON photos(removed DESC) WHERE removed 
 CREATE TRIGGER IF NOT EXISTS photo_message AFTER INSERT ON photos BEGIN
  INSERT INTO messages(author,nonce,text,at,done) VALUES(NEW.author,NEW.nonce,'',NEW.at,1);
 END;
+-- A separate single read-only seat. No phone number, no author role or write privileges.
+CREATE TABLE IF NOT EXISTS family_viewer (
+  slot INTEGER PRIMARY KEY CHECK(slot=1),
+  challenge TEXT UNIQUE, until_ms INTEGER NOT NULL, session TEXT UNIQUE, expires INTEGER
+);

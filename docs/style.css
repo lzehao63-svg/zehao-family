@@ -97,6 +97,7 @@ input,#panel textarea{width:100%;border-bottom:1px solid var(--line);font-size:1
 input:focus,#panel textarea:focus{outline:none;border-bottom-color:var(--green)}
 #panel textarea{resize:vertical;min-height:76px}
 .card button{margin-top:30px}
+.card .hint{max-width:17em;margin-inline:auto;text-wrap:balance;color:#545454}
 .card .privacy{margin-top:24px;line-height:1.65;font-size:14px}
 .privacy svg{width:15px;height:15px;vertical-align:-2px;margin-right:4px}
 #room header{
@@ -105,11 +106,12 @@ input:focus,#panel textarea:focus{outline:none;border-bottom-color:var(--green)}
   background:var(--paper);border-bottom:1px solid var(--line)
 }
 header h1{font-size:17px;font-weight:600;line-height:24px}
-header p{font-size:12px;line-height:17px;color:#686868}
+header p{font-size:12px;line-height:17px;color:#595959;text-wrap:balance}
 header button,#composer button:not(#send,#record),#close,#dismiss{height:44px;width:44px;border-radius:50%;flex:none}
 #more svg{stroke-width:3.2;width:25px;height:25px}
-#room header>div{grid-column:2}
-#network,#notice,#failure{text-align:center;padding:8px var(--pad);font-size:15px;overflow-wrap:anywhere}
+#room header>div{grid-column:2;min-width:0}
+#chatOnly{margin:0;background:#fff6dc;color:#624606;flex:none}
+#chatOnly,#network,#notice,#failure{text-align:center;padding:8px var(--pad);font-size:15px;overflow-wrap:anywhere}
 #network,#failure{background:#ffebe6;color:#963328}
 #main{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;overflow-anchor:none;padding:0 var(--pad) 20px;scrollbar-width:thin;scrollbar-color:#bbb transparent}
 #demo,#pending,.center,time,#older{display:block;text-align:center;margin:16px auto 0;color:var(--muted);font-size:13px}
@@ -208,12 +210,12 @@ dialog.leaving::backdrop{animation:fade .17s reverse both}
 @keyframes reveal{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
 @keyframes rise{from{opacity:.15;transform:translateY(25%)}to{opacity:1;transform:none}}
 @keyframes pulse{from{opacity:.6}to{opacity:1}}
-#chat,.new,#panel>*,#tray,#failure,#network,#login,#notice,#latest,#send,#plus,#record,#text,#empty{animation:reveal .22s var(--ease)}
+#chat,.new,#panel>*,#tray,#failure,#chatOnly,#network,#login,#notice,#latest,#send,#plus,#record,#text,#empty{animation:reveal .22s var(--ease)}
 ::view-transition-old(root){animation:fade .18s ease reverse}
 ::view-transition-new(root){animation:reveal .3s var(--ease)}
 @supports (transition-behavior:allow-discrete){
-  :is(.transcript,#tray,#failure,#network,#notice,#latest,#send,#plus,#record,#text,#empty,#login,#history,#loading){transition:opacity .16s ease,display .16s allow-discrete,background-color .18s,transform .18s var(--ease)}
-  :is(.transcript,#tray,#failure,#network,#notice,#latest,#send,#plus,#record,#text,#empty,#login,#history,#loading)[hidden]{opacity:0}
+  :is(.transcript,#tray,#failure,#chatOnly,#network,#notice,#latest,#send,#plus,#record,#text,#empty,#login,#history,#loading){transition:opacity .16s ease,display .16s allow-discrete,background-color .18s,transform .18s var(--ease)}
+  :is(.transcript,#tray,#failure,#chatOnly,#network,#notice,#latest,#send,#plus,#record,#text,#empty,#login,#history,#loading)[hidden]{opacity:0}
 }
 @media(hover:hover){
   button:enabled:hover{background-color:#00000009;transform:scale(1.02)}

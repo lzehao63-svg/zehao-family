@@ -5,6 +5,8 @@ const synth = window.speechSynthesis
 let playing, current, recording, timer, session = false
 let failed, closeTimer, pollTimer, generation=0, first=0, last=0, synced=false, syncing=false, paging=false, pending=false
 
+const readOnly=()=>session==='viewer'
+
 function element(tag, cls = '', text = '') {
   const el = document.createElement(tag)
   el.className = cls
@@ -137,7 +139,7 @@ function voiceHint(){
     button('打开键盘',()=>{sheet.close();input.focus()},'Keyboard','primary'))
 }
 async function listen(){
-  if(working || current || !session)return
+  if(working || current || !session || readOnly())return
   if(recording){
     if(recording!==voice)return recording.stop()
     working=true
@@ -162,7 +164,7 @@ async function listen(){
       const Recognition=window.SpeechRecognition || window.webkitSpeechRecognition
       if(!Recognition?.available || !('processLocally' in Recognition.prototype))return voiceHint()
       if(await Recognition.available({langs:['zh-CN'],processLocally:true})!=='available')return voiceHint()
-      if(!session||!speakingMode||sheet.open||recording)return
+      if(!session||readOnly()||!speakingMode||sheet.open||recording)return
       const rec=recording=new Recognition()
       rec.lang='zh-CN'
       rec.processLocally=true
@@ -178,6 +180,7 @@ async function listen(){
   }catch{stopMic();voiceHint()}
 }
 $('mic').onclick=()=>{
+  if(readOnly())return
   if(recording||speakingMode){stopMic();input.focus();return}
   tray(false)
   mode(true)
@@ -188,7 +191,9 @@ window.addEventListener('voice-limit',()=>{if(voice && recording===voice && !wor
 // Display names belong to the viewer. Stored author IDs and message text stay unchanged.
 const avatarInitial = {dad:'爸',mom:'妈',ai:'儿'}
 const relativeName = {dad:'老公',mom:'老婆',ai:'儿子'}
+const viewerName = {dad:'爸爸',mom:'妈妈',ai:'儿子'}
 function displayName(author){
+  if(readOnly())return viewerName[author]
   return author===session?'我':relativeName[author]
 }
 const requests=new Set()
@@ -302,7 +307,7 @@ function removed(id){
 }
 function viewPhoto(src,id,own){
   const actions=[]
-  if(own){
+  if(own && !readOnly()){
     const remove=button('删除图片',()=>{
       const error=alertBox(), confirm=button('确认删除',async()=>{
         confirm.disabled=true
@@ -423,7 +428,7 @@ function message({id,text,author,at,image,voice:isVoice},animate){
     photo.onclick=()=>viewPhoto(img.src,id,own)
     content.append(photo)
   }else if(text==='图片已删除') content.append(element('p','deleted',text))
-  else if(!demo && voice && author==='ai' && isVoice===true)voiceBubble(content,id,text)
+  else if(!readOnly() && !demo && voice && author==='ai' && isVoice===true)voiceBubble(content,id,text)
   else content.append(textBubble(id,text,author))
   row.setAttribute('aria-label',displayName(author))
   row.append(time,avatar(author),content)
@@ -468,6 +473,11 @@ async function refresh(){
   try{
     const data=await api('messages'+(last?'?after='+last:''))
     if(token!==generation) return
+    $('chatOnly').hidden=!data.chatOnly
+    if(!first && !readOnly()){
+      $('empty').querySelector('h2').textContent=data.chatOnly?'还没有消息':'爸 妈'
+      $('empty').querySelector('p').textContent=data.chatOnly?'发句话给家里人吧':'你俩干啥呢'
+    }
     const follow=!synced||bottom(), items=data.messages.filter(m=>m.id>last)
     const batch=items.map(m=>message(m,synced))
     $('network').hidden=true
@@ -502,6 +512,7 @@ async function refresh(){
   }
 }
 function tray(show){
+  if(readOnly() && show)return
   const follow=bottom()
   $('tray').hidden=!show
   $('plus').setAttribute('aria-expanded',String(show))
@@ -511,11 +522,11 @@ function tray(show){
 $('plus').onclick=()=>tray($('tray').hidden)
 $('talk').onclick=()=>{tray(false);mode(true)}
 $('notes').onclick=()=>{tray(false);memories()}
-$('photo').onclick=$('pick').onclick=()=>$('library').click()
-$('take').onclick=()=>$('camera').click()
+$('photo').onclick=$('pick').onclick=()=>{if(!readOnly())$('library').click()}
+$('take').onclick=()=>{if(!readOnly())$('camera').click()}
 input.onfocus=main.onpointerdown=()=>{if(!$('tray').hidden)tray(false)}
 async function prepare(file){
-  if(!file||!session || recording || current)return
+  if(!file||!session || readOnly() || recording || current)return
   tray(false)
   if(file.size>30*1024*1024 || !/^image\/(png|jpeg|webp|heic|heif|avif|gif|bmp)$/i.test(file.type))
     return notice('请选择 30 MB 以内的照片')
@@ -575,6 +586,7 @@ if(window.ResizeObserver)new ResizeObserver(([entry])=>{
   if(width && width!==fieldWidth){fieldWidth=width;fitText()}
 }).observe(input)
 function updateInput(){
+  if(readOnly())return
   const follow=bottom(), content=!!input.value.trim()
   $('mic').disabled=!synced || !!current
   $('send').hidden=speakingMode||!content
@@ -602,7 +614,7 @@ function nonce(){
 }
 function clearFailure(){failed=null;$('failure').hidden=true;$('reason').textContent=''}
 async function send(retry,image){
-  if(!session || !synced || current || recording) return
+  if(!session || readOnly() || !synced || current || recording) return
   const task=retry || (image?{image,nonce:nonce()}:{text:input.value.trim(),nonce:nonce()})
   if(!task.text&&!task.image) return
   if(!retry && failed){
@@ -660,6 +672,7 @@ function confirmForget(m){
   open('确认忘掉？',element('p','',m.text),element('p','','全家都会失去这条记忆，原来的聊天消息仍会保留。'),error,remove,button('取消',()=>memories(),null,'cancel'))
 }
 async function memories(status=''){
+  if(readOnly())return
   const field=element('textarea'),label=element('label','','想让儿子记住什么？'),error=alertBox()
   label.htmlFor=field.id='memoText'
   field.maxLength=120
@@ -718,8 +731,12 @@ function settings(){
     person.append(avatar(who),element('p','',displayName(who)+(who==='ai'?' · AI 分身':'')))
     members.append(person)
   }
-  open('聊天设置',members,size,button('家庭记忆',()=>memories(),'NotebookPen','option'),
-    element('p','',demo?'模拟对话使用预设回复。消息和照片只在本页显示，刷新后重置。':'群消息、照片和记忆由家人共享。仅文字、近期话题类别和相关记忆用于生成回复，照片不发给 AI。重要安排请与本人确认。'),
+  const description=demo?'模拟对话使用预设回复。消息和照片只在本页显示，刷新后重置。'
+    :readOnly()?'你可以查看爸妈的群消息、照片和分身回复，不能在这里发消息或修改记录。'
+    :'“儿子”是 AI 分身。择好本人也能查看群消息和照片。只有文字、近期话题类别和相关记忆用于生成回复，照片不发给 AI。重要安排请与本人确认。'
+  const options=readOnly()?[]:[button('家庭记忆',()=>memories(),'NotebookPen','option')]
+  open('聊天设置',members,size,...options,
+    element('p','',description),
     button(demo?'重置演示':'退出本设备',confirmLogout,'LogOut','cancel danger'))
 }
 $('more').onclick=settings
@@ -730,7 +747,17 @@ function confirmLogout(){
     try{await api('logout',{});if(demo)location.reload();else lock()}
     catch(e){error.textContent='操作未完成。'+e.message;logout.disabled=false}
   },'LogOut','primary danger')
-  open(demo?'重置演示？':'退出本设备？',element('p','',demo?'本页的消息和照片会清空。':'退出后草稿会清空。下次需要新的配对码才能进入。群聊记录和家庭记忆会保留。'),error,logout,button('取消',settings,null,'cancel'))
+  open(demo?'重置演示？':'退出本设备？',element('p','',demo?'本页的消息和照片会清空。':readOnly()?'退出后，这台设备将停止查看群消息。爸妈的登录和聊天记录不受影响。':'退出后草稿会清空。下次需要新的配对码才能进入。群聊记录和家庭记忆会保留。'),error,logout,button('取消',settings,null,'cancel'))
+}
+const ownerEntry=new URLSearchParams(location.search).get('view')==='son'
+if(ownerEntry){
+  $('title').textContent='查看家庭群'
+  $('login').querySelector('.hint').textContent='仅供择好本人查看群消息和照片，不能发言。'
+  $('login').querySelector('[for=phone]').hidden=true
+  $('phone').disabled=$('phone').hidden=true
+  $('login').querySelector('[for=code]').textContent='本人查看码'
+  $('codeTip').textContent='输入 Mac 邀请页里“我”的配对码。请勿转发。'
+  $('login').querySelector('.privacy').hidden=true
 }
 function lock(msg=''){
   session=false
@@ -763,14 +790,22 @@ function lock(msg=''){
   $('loginError').textContent=msg
   $('login').hidden=false
   $('enter').disabled=false
-  $('enter').textContent='进入家庭群'
+  $('enter').textContent=ownerEntry?'查看群聊':'进入家庭群'
 }
 function enter({me}){
-  if(!['dad','mom'].includes(me)) throw new Error('配对信息无效，请重新进入')
+  if(!['dad','mom','viewer'].includes(me)) throw new Error('配对信息无效，请重新进入')
   stopReading()
   session=me
+  $('chatOnly').hidden=true
   const token=generation
-  voice?.status().then(result=>{
+  $('composer').hidden=readOnly()
+  $('composer').inert=readOnly()
+  $('tray').inert=readOnly()
+  $('library').disabled=$('camera').disabled=readOnly()
+  $('empty').querySelector('h2').textContent=readOnly()?'还没有消息':'爸 妈'
+  $('empty').querySelector('p').textContent=readOnly()?'爸妈发消息后会显示在这里':'你俩干啥呢'
+  if(!demo)$('identity').textContent=readOnly()?'儿子是 AI 分身 · 我在查看 · 只读':'儿子是 AI 分身 · 择好能看群消息和照片'
+  if(!readOnly())voice?.status().then(result=>{
     if(token!==generation)return
     speech=result
     if(speakingMode && !recording)mode(true)
@@ -805,20 +840,20 @@ $('login').onsubmit=async e=>{
   const submit=$('enter'), token=generation, error=$('loginError')
   if(submit.disabled) return
   const phone=$('phone').value,code=$('code').value
-  if(!/^\d{11}$/.test(phone)){error.textContent='请输入 11 位数字手机号';$('phone').focus();return}
+  if(!ownerEntry&&!/^\d{11}$/.test(phone)){error.textContent='请输入 11 位数字手机号';$('phone').focus();return}
   if(!/^\d{12}$/.test(code)){error.textContent='请输入 12 位数字配对码';$('code').focus();return}
   submit.disabled=true
   submit.textContent='正在配对…'
   error.textContent=''
   try{
-    const result=await api('login',{phone,code})
+    const result=ownerEntry?await api('viewer-login',{code}):await api('login',{phone,code})
     if(token===generation) await change(()=>{if(token===generation) enter(result)})
   }catch(e){
     if(token===generation){
       error.textContent=e.message
       $('code').value=''
       submit.disabled=false
-      submit.textContent='进入家庭群'
+      submit.textContent=ownerEntry?'查看群聊':'进入家庭群'
     }
   }
 }

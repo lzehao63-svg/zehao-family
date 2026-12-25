@@ -20,7 +20,7 @@
       <h1 id="title">我们一家</h1>
       <p id="checking" role="status">正在连接…</p>
       <form id="login" autocomplete="off" novalidate hidden>
-        <p class="hint">用自己的手机配对，下次直接进群</p>
+        <p class="hint">群里的“儿子”是 AI 分身。择好本人也能查看群消息和照片。</p>
         <label for="phone">手机号</label>
         <input type="tel" id="phone" inputmode="numeric" required maxlength="11" autocomplete="off" placeholder="输入 11 位手机号" enterkeyhint="next">
         <label for="code">配对码</label>
@@ -28,7 +28,7 @@
         <p id="codeTip">配对码由家人单独告诉你，不用等短信</p>
         <p class="error" id="loginError" role="alert"></p>
         <button class="primary" id="enter" type="submit">进入家庭群</button>
-        <p class="privacy"><i data-icon="LockKeyhole"></i>爸爸、妈妈和择好 AI 分身共用这个群。消息、照片和家庭记忆保存在服务器上。DeepSeek 只接收当条文字、近期话题类别和相关记忆。重要安排请与本人确认。</p>
+        <p class="privacy"><i data-icon="LockKeyhole"></i>消息、照片和家庭记忆保存在服务器上。DeepSeek 只接收当条文字、近期话题类别和相关记忆。重要安排请与本人确认。</p>
       </form>
       <button id="recheck" hidden class="primary">重新连接</button>
       <noscript>请启用 JavaScript 后重新打开。</noscript>
@@ -39,6 +39,7 @@
       <div><h1 id="roomTitle" tabindex="-1">我们一家 (3)</h1><p id="identity">儿子 · AI 分身</p></div>
       <button id="more" aria-label="聊天设置" aria-haspopup="dialog" title="聊天设置"><i data-icon="Ellipsis"></i></button>
     </header>
+    <p id="chatOnly" role="status" hidden>家庭群已连接 · AI 分身尚未启用</p>
     <div id="network" role="status" hidden>暂时没连上，正在重试</div>
     <main id="main" aria-label="家庭群消息" tabindex="0">
       <p id="demo" hidden>本页模拟聊天，消息和照片不会发出去</p>
