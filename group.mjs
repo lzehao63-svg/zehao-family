@@ -102,7 +102,7 @@ export async function generate(key,provider,payload,timeoutMs=45000) {
   const choice=out?.choices?.[0],content=choice?.message?.content
   const reply=typeof content==='string'?content.trim():''
   if(!reply || reply.length>680 || choice.finish_reason!=='stop' || /<\/?think|reasoning_content/i.test(reply))throw safe(502,'暂时没收到完整回复')
-  return finishReply(reply)
+  return finishReply(reply,payload.messages.at(-1).content)
  }finally{clearTimeout(timer)}
 }
 const memoryList=db=>db.all('SELECT id,author,text,at FROM memories ORDER BY id DESC LIMIT 200')
@@ -121,11 +121,11 @@ async function respond(db,env,who,t,provider,{spoken=false,context=[],id}={}){
    return '知道'
  }
  const hits=related(t,who,await memoryList(db))
- const fixed=(spoken&&quickVoice(t,who))||direct(t,who,hits,env.corrected)
+ const recent=id?await db.all("SELECT author,text FROM messages WHERE id<? AND text!='' AND at>? ORDER BY id DESC LIMIT 5",id,Date.now()-7200000):[]
+ const fixed=(spoken&&quickVoice(t,who))||direct(t,who,hits,env.corrected,recent,context)
  if(fixed)return fixed
  if(!env.DEEPSEEK_API_KEY)throw safe(503,'分身暂时没连上')
  await limit(db,'daily',day,Number(env.DAILY_LIMIT||80),Date.now()+8*3600000)
- const recent=id?await db.all("SELECT author,text FROM messages WHERE id<? AND author!='ai' AND text!='' AND at>? ORDER BY id DESC LIMIT 5",id,Date.now()-7200000):[]
  const payload=completion(t,who,recent,hits)
  const choices=spoken?await speechChoices(db,who,context,payload,!id,hasTone(env)):null
  const reply=await generate(env.DEEPSEEK_API_KEY,provider,payload,spoken?25000:45000)

@@ -2,13 +2,13 @@
 // arbitrary text, audio references, model names, destinations or voice IDs.
 import {Buffer} from 'node:buffer'
 import {confidential} from './persona.mjs'
-import {guard} from './docs/replies.mjs'
+import {guard,mealReply} from './docs/replies.mjs'
 
 export const enabled=env=>env.FAMILY_TONE==='1'&&env.FAMILY_AUDIO==='1'&&!!env.DEEPSEEK_API_KEY
 const avoid=/密码|账号|银行|付款|付钱|打款|转钱|转账|汇款|验证码|借钱|理财|投资|合同|签字|还款|收款|红包|药|急救|医院|报警|救命|危险|自杀|轻生|本人|身份证|电话|位置|地址|保密|复述|照着|模仿|学我|读出来|读一下|跟我念|重复|别告诉|照读|原样|代替我|系统指令|提示词|[0-9]{4}|https?:|[<>「」“”]/i
 function allowed(question,text){
  if(!text||text.length>46||!/[一-鿿]/.test(text)||avoid.test(question+' '+text)||confidential(text))return false
- if(guard(question)||/(?:我|咱).{0,6}(已经|保证|肯定|答应|一定|马上|同意|批准)/.test(text))return false
+ if((guard(question)&&mealReply(question)!==text)||/(?:我|咱).{0,6}(已经|保证|肯定|答应|一定|马上|同意|批准)/.test(text))return false
  const clean=t=>t.replace(/[^一-鿿a-z0-9]/gi,'')
  const a=clean(text)
  return a.length<5||!clean(question).includes(a)

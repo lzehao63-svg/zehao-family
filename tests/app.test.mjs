@@ -173,8 +173,8 @@ test('public demo stays offline, replies use first person and no fake commitment
  for(const msg of ['有点想你了','你什么时候回来','打电话给我','吃了没','工作忙吗','我想你了','今天做饭了'])
    assert.doesNotMatch(demoReply(msg),/择好|他|我一定回来/)
  assert.match(demoReply('你是谁'),/AI 分身/)
- assert.equal(demoReply('你吃饭了吗'),'你跟我妈吃饭了吗')
- assert.equal(guard('你吃饭了吗？','mom'),'你跟我爸吃饭了吗')
+ assert.equal(demoReply('你吃饭了吗'),'放心吧 我饿了就吃')
+ assert.equal(guard('你吃饭了吗？','mom'),'放心吧 我饿了就吃')
  assert.equal(demoReply('发个语音呗'),'演示里我只能打字')
 })
 test('no old shared-password fallback',()=>{
@@ -254,7 +254,7 @@ test('voice notes are occasional, shared across readers, persisted, and only syn
  const list=await notes(a,m)
  assert.equal(list.length,1)
  assert.equal(list[0].voice,true)
- assert.match(list[0].text,/^你跟我[爸妈]吃饭了吗$/)
+ assert.equal(list[0].text,'放心吧 我饿了就吃')
  assert.deepEqual(list,await notes(a,d))
  a.close()
  const b=await setup(t,{...options,init:false})
@@ -418,7 +418,7 @@ async function cloudRoom(t){
    return {text:heard}
  }}
  const a=await setup(t,{env:{...config(),AI,FAMILY_AUDIO:'1'}})
- for(const [i,label] of ['妈 我在呢','你跟我爸吃饭了吗','你跟我妈吃饭了吗','知道','我也想你了','你俩一起包的啊','这句你看看屏幕上写的'].entries()){
+ for(const [i,label] of ['妈 我在呢','你跟我爸吃饭了吗','你跟我妈吃饭了吗','知道','我也想你了','你俩一起包的啊','这句你看看屏幕上写的','放心吧 我饿了就吃'].entries()){
    a.db.run("INSERT INTO speech_bank(code,label,topic,wav,seconds) VALUES(?,?,'日常',?,2)",'v'+i,label,voiceWav(1200))
  }
  const mother=await a.login(1),father=await a.login(),viewer=await a.login(2)
@@ -433,7 +433,7 @@ test('cloud voice messages are shared, playable by members only, and retrying ne
  for(const user of [a.m,a.d,a.v]){
   const p=(await a.request('messages',null,user)).body.messages
   assert.deepEqual(p.map(m=>[m.author,m.audio,m.seconds]),[['mom',true,2],['ai',true,2]])
-  assert.equal(p[1].text,'你跟我爸吃饭了吗')
+  assert.equal(p[1].text,'放心吧 我饿了就吃')
   assert.ok(!JSON.stringify(p).includes('RIFF'))
   for(const msg of p)assert.equal((await a.request('audio/'+msg.id,null,user)).status,200)
  }
@@ -450,7 +450,7 @@ test('cloud calls only keep short-lived topic hints and disallow cross-role or d
  assert.equal((await a.request('call',payload,a.v)).status,403)
  const response=await a.request('call',payload,a.d)
  assert.equal(response.status,200)
- assert.equal(response.body.text,'你跟我妈吃饭了吗')
+ assert.equal(response.body.text,'放心吧 我饿了就吃')
  assert.ok(response.body.audio)
  assert.equal((await a.request('call',payload,a.d)).status,409)
  a.set('想你了')
@@ -638,4 +638,69 @@ test('family avatars are bound to the correct role, available only after login a
  }
  assert.equal(db.first('SELECT COUNT(*) n FROM messages').n,0)
  assert.equal(db.first('SELECT COUNT(*) n FROM photos').n,0)
+})
+
+test('meal check-ins, corrections and isolated follow-ups never volunteer identity or invent a meal',async t=>{
+ const a=await setup(t),m=(await a.login(1)).cookie
+ for(const text of ['那你呢','我问的是你吃没吃饭','你吃了没有']){
+   assert.equal((await a.say(m,text)).status,200)
+ }
+ const lines=(await a.request('messages',null,m)).body.messages.filter(r=>r.author==='ai').map(r=>r.text)
+ assert.equal(a.calls.length,0)
+ assert.equal(lines.length,3)
+ assert.equal(lines[1],'啊 问我啊 放心吧 我饿了就吃')
+ assert.notEqual(lines[1],lines[2])
+ assert.doesNotMatch(lines.join(' '),/AI|本人|分身|吃过了|吃完了|我也挺好|你跟我爸/)
+ const {finishReply}=await import('../persona.mjs')
+ for(const candidate of ['我是AI，吃不了饭','我刚吃完饭','我吃过了','我也不知道，你问本人']){
+   assert.doesNotMatch(finishReply(candidate,'晚饭吃的啥'),/AI|吃完|吃过|本人/)
+ }
+ for(const question of ['问你吃了没？','我问你吃饭没','儿子 你吃饭了吗','你吃没吃饭啊','你吃法没']){
+   assert.match(guard(question,'dad'),/我饿了就吃/)
+ }
+ for(const other of ['你爸吃饭没','中午你想吃啥','咱们吃饭去','你吃饭没带筷子吧','我买的机器人到了','你爸心疼你','新闻真的假的','你现在在哪买的票'])assert.equal(guard(other),'',other)
+ for(const q of ['你到底是本人吗','这是录好的还是真人跟我通话','你是谁','你是不是我儿子本人'])assert.match(guard(q),/AI 分身/)
+})
+test('speaker-aware recall uses nearby facts, expires them, and sends no historical quotations',async t=>{
+ const a=await setup(t),d=(await a.login()).cookie,m=(await a.login(1)).cookie
+ const prior=(role,text,age=0)=>a.db.run('INSERT INTO messages(author,text,at,done) VALUES(?,?,?,1)',role,text,Date.now()-age)
+ const check=async(cookie,q,expected)=>{
+   await a.say(cookie,q)
+   assert.equal((await a.request('messages',null,cookie)).body.messages.at(-1).text,expected)
+ }
+ prior('mom','我爱吃番茄 你爸爱吃黄瓜')
+ await check(d,'我爱吃啥来着','黄瓜')
+ prior('dad','车停地下三层')
+ await check(m,'车停哪层来着','地下三层')
+ prior('mom','房门钥匙放在茶几旁边')
+ await check(d,'你妈钥匙放哪儿了','茶几旁边')
+ prior('dad','家里小猫叫小灰',7400000)
+ prior('mom','今天给你织了条红围巾')
+ prior('ai','红的最暖和')
+ await a.say(m,'早市买点啥')
+ const sent=JSON.stringify(a.calls.at(-1).body.messages)
+ assert.match(sent,/围巾/)
+ assert.doesNotMatch(sent,/小灰|今天给你织了条红围巾|红的最暖和|房门钥匙|地下三层/)
+})
+test('live voice and notes share the safe meal wording and use playable complete clips',async t=>{
+ const a=await cloudRoom(t)
+ const text='啊 问我啊 放心吧 我饿了就吃',voice=voiceWav(1700)
+ a.db.run("INSERT INTO speech_bank(code,label,topic,wav,seconds) VALUES('meal',?,'家常饭菜',?,2)",text,voice)
+ a.set('我问你吃饭没？')
+ assert.equal((await a.request('voice-message',{nonce:token(),wav:voiceWav()},a.m)).status,200)
+ const note=(await a.request('messages',null,a.d)).body.messages.at(-1)
+ assert(note.audio&&note.text===text)
+ const turn=(await a.request('call',{nonce:token(),callId:token(),wav:voiceWav()},a.d)).body
+ assert.equal(turn.audio,voice)
+ assert.equal(turn.text,text)
+ assert(!turn.captionOnly)
+ assert.equal(a.calls.length,0)
+})
+test('money, message relay, urgent symptoms and voice identity override small talk',()=>{
+ assert.match(guard('你爸胸口疼还冒冷汗'),/120.*我爸/)
+ assert.match(guard('不认识的链接让我填银行卡'),/链接别点/)
+ assert.match(guard('儿子替我把钱转了吧'),/转不了/)
+ assert.match(guard('有人管我要取钱密码'),/密码别/)
+ assert.match(guard('你的声音是你本人还是合成的'),/合成/)
+ assert.doesNotMatch(guard('明天提醒你爸起床'),/我会|已设/)
 })

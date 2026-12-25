@@ -145,7 +145,6 @@ export function quickVoice(text,who){
  if(/^(?:妈|爸|我|咱家|我们|我俩|今天|晚上|中午|刚|刚才|在家|正)*(?:包|煮|吃|做)(?:了|点|的)?(?:饺子|馄饨|包子)[呢了啊呀啦]*$/.test(t))return '啥馅的'
  if(/^(?:我|爸|妈|我们|我俩)?(?:可|真|好|有点|挺)?想你(?:了|啦|啊|了啊)?$/.test(t))return '我也想你了'
  if(/^(?:你|儿子)?(?:别忘了|记得|记着|一定要|要)?(?:好好|多|按时|早点)?(?:吃饭|休息|穿点|穿衣服|睡觉|注意安全)[啊呀吧哦哈]*$/.test(t))return '知道'
- if(/^(?:你|儿子)?(?:吃没吃|吃没|吃没吃饭|吃了没|吃过饭了吗|吃饭了没|吃饭了吗)[啊呢呀]?$/.test(t))return who==='mom'?'你跟我爸吃饭了吗':'你跟我妈吃饭了吗'
  return ''
 }
 
@@ -186,7 +185,7 @@ export async function spokenSafety(db,turn,heard,answer){
  if(exact.audio)return exact
  // A short recorded cue accompanies a full text answer. Never read an unrelated
  // phrase as if it were the answer, and never downgrade to a system voice.
- const label=/转钱|验证码/.test(answer)?'先别转钱啊 打电话确认一下':/医生/.test(answer)?'这个得问大夫':/急救|报警/.test(answer)?'赶紧找人帮忙 打急救电话':'这句你看看屏幕上写的'
+ const label=/转钱|验证码|卡号|密码/.test(answer)?'先别转钱啊 打电话确认一下':/医生/.test(answer)?'这个得问大夫':/急救|报警/.test(answer)?'赶紧找人帮忙 打急救电话':'这句你看看屏幕上写的'
  const cue=await db.first('SELECT wav FROM speech_bank WHERE label=?',label)
  return {...exact,audio:cue?.wav||null,captionOnly:true}
 }
