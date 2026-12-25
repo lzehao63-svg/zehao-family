@@ -203,7 +203,9 @@ dialog.leaving::backdrop{animation:fade .17s reverse both}
 .option{justify-content:flex-start;border-bottom:1px solid var(--line)}
 .option span{margin-left:auto;color:var(--muted);font-size:15px}
 .memo{border-top:1px solid var(--line);margin-top:18px;padding-top:8px}
-.memo>div{display:flex;justify-content:space-between;align-items:center;font-size:14px;gap:12px;color:#666;min-height:36px}
+.memoActions{display:inline-flex;align-items:center;gap:10px;flex-shrink:0}
+.memoActions .editMemo{color:var(--link,#495e87);min-height:44px;padding:0 4px}
+.memo>div{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;font-size:14px;gap:12px;color:#666;min-height:36px}
 #panel .memo p{margin:2px 0;font-size:var(--size);color:#191919}
 .preview{display:block;max-width:100%;max-height:38vh;margin:auto;border-radius:7px}
 .viewer{background:#111;color:white;width:100%;height:100%;max-height:100%;border-radius:0;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}

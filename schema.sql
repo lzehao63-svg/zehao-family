@@ -55,3 +55,11 @@ CREATE TABLE IF NOT EXISTS call_turn (
 );
 CREATE INDEX IF NOT EXISTS turn_expiry ON call_turn(expires);
 CREATE INDEX IF NOT EXISTS turn_lookup ON call_turn(room,expires);
+
+-- Intermediate speech for a group reply. No enrollment audio or voice vector.
+CREATE TABLE IF NOT EXISTS reply_render(
+ message_id INTEGER PRIMARY KEY REFERENCES messages(id),
+ pcm TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes BETWEEN 9600 AND 672000),
+ seconds INTEGER NOT NULL CHECK(seconds BETWEEN 1 AND 14)
+);
+CREATE INDEX IF NOT EXISTS render_space ON reply_render(bytes);

@@ -367,6 +367,7 @@ function createCloudTools(audio){
       element('p','','发到群里的语音会保存，三个人都能听。语音输入先转成文字，点发送才进群。'),
       element('p','','语音通话接通儿子的 AI 分身。通话不发到群里，也不保存通话录音。'),
       element('p','','语音先由 Cloudflare 转文字，识别失败时由 DeepSeek 转写。文字可交给 DeepSeek 生成回复。爸妈的声音只用来聊天，不用来合成声音。'),
+      ...(window.familyTone?.enabled?[element('p','','新回复由 DeepSeek 读出，手机再用合成短句调整音色。首次约下载 48 MB，省流量模式下请看文字。')]:[]),
       button('返回设置',settings,null,'cancel'))
   },'LockKeyhole','option')
   function mode(on,asText){
@@ -563,7 +564,7 @@ function createCloudTools(audio){
     img.src='./api/avatar'
     $('callPortrait').replaceChildren('儿',img)
     view('ready')
-    prompt.textContent='儿子的 AI 分身接听。Cloudflare 转文字，失败时由 DeepSeek 转写。通话不发到群里，不留录音，不克隆爸妈的声音。'
+    prompt.textContent='和儿子的 AI 分身通话，不留通话录音。由 Cloudflare 或 DeepSeek 转写。'+(window.familyTone?.enabled?'首次使用新语音约下载 48 MB。':'')
     buttons(false)
     screen.showModal()
     start.focus({preventScroll:true})
@@ -975,35 +976,46 @@ function confirmForget(m){
   },'Trash2','primary danger')
   open('确认忘掉？',element('p','',m.text),element('p','','全家都会失去这条记忆，原来的聊天消息仍会保留。'),error,remove,button('取消',()=>memories(),null,'cancel'))
 }
-async function memories(status=''){
+async function memories(status='',edit=null){
   if(readOnly())return
   const field=element('textarea'),label=element('label','','想让儿子记住什么？'),error=alertBox()
   label.htmlFor=field.id='memoText'
   field.maxLength=120
   field.rows=2
   field.placeholder='例如，家里吃菜少放盐'
+  if(edit){field.value=edit.text;label.textContent='修改记忆'}
   field.setAttribute('aria-describedby','memoHint')
-  const hint=element('p','','每条最多 120 个字，也可在群里发“记住…”来添加。家人都能看，只能删除自己加的记忆。')
+  const hint=element('p','','每条最多 120 个字。也可在群里发“记住…”。只能修改或忘掉自己加的记忆。')
   hint.id='memoHint'
   const list=element('div','','正在读取…')
-  const save=button('记住',async()=>{
+  const save=button(edit?'保存修改':'记住',async()=>{
     if(!field.value.trim()){error.textContent='请先写下要记住的事';field.focus();return}
     save.disabled=true
     field.readOnly=true
     try{
-      await api('memories',{text:field.value.trim()})
-      if(save.isConnected && session) memories('已记住')
+      await api('memories',{text:field.value.trim(),...(edit?{id:edit.id,at:edit.at}:{})})
+      if(save.isConnected && session) memories(edit?'已修改':'已记住')
     }catch(e){error.textContent=e.message;save.disabled=false;field.readOnly=false}
   },'Check','primary')
   const feedback=element('p','',status)
   feedback.setAttribute('role','status')
+  if(edit){
+    open('家庭记忆',label,field,hint,error,save,button('取消',()=>memories(),null,'cancel'))
+    field.focus()
+    return
+  }
   open('家庭记忆',feedback,label,field,hint,error,save,list)
   try{
     const result=await api('memories')
     if(!list.isConnected || !session) return
     list.replaceChildren(...result.memories.map(m=>{
       const item=element('article','memo'),top=element('div','',displayName(m.author)+' · '+timestamp(m.at))
-      if(m.author===session) top.append(button('忘掉',()=>confirmForget(m),'Trash2','danger'))
+      if(m.author===session){
+        const actions=element('span','memoActions')
+        if(!demo)actions.append(button('修改',()=>memories('',m),null,'editMemo'))
+        actions.append(button('忘掉',()=>confirmForget(m),'Trash2','danger'))
+        top.append(actions)
+      }
       item.append(top,element('p','',m.text))
       return item
     }))
@@ -1066,6 +1078,7 @@ function lock(msg=''){
   stopReading()
   speech={}
   stopMic()
+  window.familyTone?.configure(false)
   tools?.configure(false)
   cloudVoice=false
   tray(false)
@@ -1091,11 +1104,12 @@ function lock(msg=''){
   $('enter').disabled=false
   $('enter').textContent='进入家庭群'
 }
-function enter({me,cloudVoice:enabled}){
+function enter({me,cloudVoice:enabled,dynamicVoice}){
   if(!['dad','mom','viewer'].includes(me)) throw new Error('登录信息无效，请重新进入')
   stopReading()
   session=me
   cloudVoice=!!tools&&enabled===true
+  window.familyTone?.configure(cloudVoice&&dynamicVoice===true)
   tools?.configure(cloudVoice)
   $('chatOnly').hidden=true
   const token=generation

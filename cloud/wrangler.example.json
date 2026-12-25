@@ -7,6 +7,6 @@
   "observability": {"enabled":false},
   "preview_urls": false,
   "ai": {"binding":"AI"},
-  "vars": {"FAMILY_AUDIO":"0","ASR_BACKUP":"0","SITE_ORIGIN": "https://zehao-family-room.YOUR-SUBDOMAIN.workers.dev","DAILY_LIMIT":"80"},
+  "vars": {"FAMILY_TONE":"0","FAMILY_AUDIO":"0","ASR_BACKUP":"0","SITE_ORIGIN": "https://zehao-family-room.YOUR-SUBDOMAIN.workers.dev","DAILY_LIMIT":"80"},
   "d1_databases": [{"binding":"DB","database_name":"zehao-family-room","database_id":"YOUR-D1-ID"}]
 }

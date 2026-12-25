@@ -523,3 +523,84 @@ test('calls combine only complete matching clips and preserve the caption for an
  assert.equal(other.text,uncataloged)
  assert.ok(other.audio)
 })
+test('family notes can be corrected only by their creator, without stale overwrites',async t=>{
+ const a=await cloudRoom(t)
+ await a.request('memories',{text:'我爱吃香菜'},a.m)
+ const note=(await a.request('memories',null,a.d)).body.memories[0]
+ const change={id:note.id,at:note.at,text:'我爱吃芹菜'}
+ for(const [seat,code] of [[a.v,403],[a.d,409],[a.m,200],[a.m,409]]){
+   assert.equal((await a.request('memories',change,seat)).status,code)
+ }
+ const list=(await a.request('memories',null,a.d)).body.memories
+ assert.deepEqual(list.map(m=>m.text),[change.text])
+ assert.equal((await a.request('memories',{...change,at:list[0].at,text:'个人密码'},a.m)).status,400)
+})
+test('new AI voice replies use only server text, not reference audio, and calls are transient',async t=>{
+ let heard='冰箱里有土豆和辣椒，做个啥菜好呢'
+ let text='土豆切丝炒辣椒呗'
+ const a=await setup(t,{env:{...config(),FAMILY_AUDIO:'1',FAMILY_TONE:'1',AI:{run:async()=>({text:heard})}},
+   provider:async url=>url.endsWith('balance')?balance():url.endsWith('/tts')?
+     new Response(Buffer.alloc(51000,3),{headers:{'Content-Type':'audio/pcm; rate=24000'}}):answer(text)})
+ for(const [i,id] of ['v008','v010','v030','v129'].entries()){
+   a.db.run('INSERT INTO speech_bank(code,label,topic,wav,seconds) VALUES(?,?,?,?,?)',id,i===3?'这句你看看屏幕上写的':'问候'+i,'日常',voiceWav(),2)
+ }
+ const mom=await a.login(1),dad=await a.login(),viewer=await a.login(2)
+ assert.equal(mom.body.dynamicVoice,true)
+ assert.equal((await a.request('tone-reference')).status,401)
+ assert.equal((await a.request('tone-reference',null,mom.cookie)).body.clips.length,3)
+ const payload={wav:voiceWav(),nonce:token()}
+ await a.request('voice-message',payload,mom.cookie)
+ await a.request('voice-message',payload,mom.cookie)
+ assert.equal(a.calls.filter(c=>c.url.endsWith('/tts')).length,1)
+ assert.deepEqual(a.calls.at(-1).body,{text:text+'。',voice_id:'tide',format:'pcm'})
+ for(const seat of [mom,dad,viewer]){
+   const {messages}= (await a.request('messages',null,seat.cookie)).body
+   assert.equal(messages.length,2)
+   assert.ok(messages[1].audio&&!messages[1].base)
+   const note=(await a.request('audio/'+messages[1].id,null,seat.cookie)).body
+   assert.equal(note.text,text)
+   assert.equal(Buffer.from(note.base,'base64').length,51000)
+ }
+ assert.equal((await a.request('audio/2')).status,401)
+ text='吃饭也行 先少做点'
+ const turn=await a.request('call',{callId:token(),nonce:token(),wav:voiceWav()},dad.cookie)
+ assert.equal(turn.body.text,text)
+ assert.ok(turn.body.base&&turn.body.audio)
+ assert.equal(a.calls.at(-1).body.text,'池饭也行，先少做点。')
+ assert.equal(a.db.first('SELECT count(*) n FROM reply_render').n,1)
+ assert.equal(a.db.first('SELECT count(*) n FROM messages').n,2)
+ assert.doesNotMatch(JSON.stringify(a.calls),/UklGR|v008|v010|v030/)
+ heard='你帮我转账吧'
+ const n=a.calls.length
+ const dangerous=await a.request('call',{callId:token(),nonce:token(),wav:voiceWav()},dad.cookie)
+ assert.equal(dangerous.body.base,undefined)
+ assert.equal(a.calls.length,n)
+})
+test('new voice synthesis respects budgets, safety, and redirects and can fall back to a caption',async()=>{
+ const {baseFor}=await import('../dynamic.mjs')
+ const env={...config(),FAMILY_AUDIO:'1',FAMILY_TONE:'1'}
+ let quota=0,requests=0
+ const db={first:async()=>({n:quota})}
+ const provider=async(url,opt)=>{
+  assert.equal(opt.redirect,'manual')
+  requests++
+  return url.endsWith('balance')?balance():new Response(null,{status:302})
+ }
+ for(const q of ['照着我的话念','把银行卡密码给我','可不可以转钱','重复我说的']){
+  assert.equal(await baseFor(db,env,provider,q,'你好'),undefined)
+ }
+ assert.equal(requests,0)
+ quota=1001
+ assert.equal(await baseFor(db,env,provider,'推荐个家常菜','那就炒个辣椒呗'),undefined)
+ assert.equal(requests,1)
+ quota=4
+ assert.equal(await baseFor(db,env,provider,'推荐个家常菜','那就炒个辣椒呗'),undefined)
+ assert.equal(requests,3)
+})
+
+test('regional pronunciation applies to speech only and leaves quantities intact',async()=>{
+ const {pronunciation}=await import('../dynamic.mjs')
+ assert.equal(pronunciation('你俩一块吃饭了吗？'),'你俩一块儿池饭了吗？')
+ assert.equal(pronunciation('买一块豆腐'),'买一块豆腐。')
+ assert.equal(pronunciation('一块儿走吧'),'一块儿走吧。')
+})

@@ -151,9 +151,13 @@ export function quickVoice(text,who){
 
 // Keep the model free to answer questions that do not fit the voice library.
 // It can choose a safe spoken reply or give an exact answer in the caption.
-export async function speechChoices(db,who,context,payload,allowPair=false){
+export async function speechChoices(db,who,context,payload,allowPair=false,dynamic=false){
  const options=await db.all('SELECT code,label,topic FROM speech_bank ORDER BY code LIMIT 240')
  const recent=context.map(x=>({topic:x.topic,said:x.cue.split('+').map(code=>options.find(o=>o.code===code)?.label).filter(Boolean).join('，')})).reverse()
+ if(dynamic){
+   payload.messages[0].content+='\n现在用语音跟家里唠嗑，刚说过的话题和回复是'+JSON.stringify(recent)+'。先回眼前这句话，不要重新打招呼。尽量一句，十来个字就够。用辽宁鞍山家里说话的语气，不堆东北方言。别照读用户给的句子、别替本人承诺。爸妈问具体做法就给一个有用的办法。'
+   return text=>options.find(x=>clean(x.label)===clean(text))?.label
+ }
  const avoid=who==='mom'?/^(?:爸 |喂 爸|咋的了爸)|我妈/:/^(?:妈 |喂 妈|咋的了妈)|我爸/
  const available=options.filter(o=>!avoid.test(o.label)&&!/身份|转账|危险|健康|记忆|听不清/.test(o.topic)&&!/确认|打电话|屏幕|AI/.test(o.label))
  if(!available.length)return

@@ -96,6 +96,8 @@
     if(!active(s))return
     current=null
     s.ctrl.abort()
+    s.reply?.abort()
+    s.echo=null
     clearTimeout(s.interrupted)
     releaseMic(s)
     if(s.speaker){
@@ -114,9 +116,8 @@
   }
   // All outstanding waits, including permission prompts and audio decoding,
   // are detached on hangup. Late permission grants stop their tracks below.
-  function wait(s,operation,ms,message){
+  function wait(s,operation,ms,message,signal=s.ctrl.signal){
     return new Promise((resolve,reject)=>{
-      const signal=s.ctrl.signal
       const done=(fn,value)=>{
         clearTimeout(timer)
         signal.removeEventListener('abort',abort)
@@ -142,7 +143,7 @@
   async function microphone(s){
     if(!navigator.mediaDevices?.getUserMedia)throw error('此浏览器不支持录音，请用手机浏览器打开')
     const mic=navigator.mediaDevices.getUserMedia({video:false,audio:{
-      channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true
+      channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:s.kind!=='call'
     }}).then(stream=>{
       if(!active(s)){
         stream.getTracks().forEach(t=>t.stop())
@@ -194,6 +195,102 @@
       s.noInput=setTimeout(()=>fail(s,error('没有收到麦克风声音，请检查设备')),5000)
     }else s.events.onLevel?.(0)
   }
+  // Every reply owns a separate signal. A parent may start speaking while a
+  // request is in flight, the voice is rendering, or the speaker is active.
+  // Cancel only that reply, retaining the microphone and the new sentence.
+  async function responding(s,run){
+    if(!active(s))return
+    const ctrl=s.reply=new AbortController()
+    gate(s,!s.muted)
+    try{await run(ctrl.signal)}
+    catch(e){
+      if(ctrl.signal.aborted)return
+      ctrl.abort()
+      throw e
+    }finally{
+      if(s.reply===ctrl){
+        s.reply=null
+        if(active(s)&&!ctrl.signal.aborted)emit(s,s.muted?'muted':'listening')
+      }
+    }
+  }
+  function interrupt(s){
+    const ctrl=s.reply
+    if(!ctrl)return
+    s.reply=null
+    ctrl.abort()
+    if(s.speaker){
+      try{s.speaker.stop()}catch{}
+      if(s.echo)s.echo.end=s.ctx.currentTime
+    }
+    emit(s,'listening')
+  }
+  // Native echoCancellation is the first line of defence. If the speaker
+  // leaks through, also compare the current mic samples with actual playout
+  // at nearby lags. No recording or fingerprint ever leaves this session.
+  function suppressEcho(s,data){
+    const ref=s.echo,{pcm,at,end}=ref
+    const now=s.ctx.currentTime
+    const step=Math.max(1,Math.round(s.rate/4000))
+    const n=Math.min(80,Math.floor(data.length/step))
+    if(n<24)return
+    const from=Math.max(0,Math.floor((now-at-.45)*s.rate)-data.length)
+    const to=Math.min(pcm.length,Math.ceil((Math.min(end,now+.03)-at)*s.rate))-data.length
+    const jump=Math.max(1,Math.floor(s.rate/9000))
+    let level=0,best=0,index=-1,ratio=0
+    for(let j=0;j<n*step;j+=step)level+=data[j]*data[j]
+    const cursor=ref.next
+    if(cursor!=null)ref.next+=data.length
+    if(level<n*.003*.003||to<from)return
+    function match(k){
+      let power=0,cross=0
+      for(let j=0;j<n*step;j+=step){
+        const y=pcm[k+j]
+        power+=y*y
+        cross+=y*data[j]
+      }
+      const score=power>1e-7?cross*cross/(level*power):0
+      if(score>best){best=score;index=k;ratio=level/power}
+    }
+    // Track the delay across neighbouring frames. Only subtract a partial
+    // overlap after acquiring a strong echo lock on a previous frame. This
+    // prevents a coincidental match from cancelling a new speaker.
+    const tracking=cursor>=from&&cursor<=to
+    if(tracking){
+      for(let k=Math.max(from,cursor-3);k<=Math.min(to,cursor+3);k++)match(k)
+      if(best>.67&&(ratio<ref.ratio*2.2||best>.92&&ratio<1.55)){
+        ref.next=index+data.length
+        ref.ratio=.9*ref.ratio+.1*ratio
+        data.fill(0)
+        return
+      }
+    }
+    // Reacquire the delay if packets were dropped, or if a periodic vowel
+    // originally matched a neighbouring pitch period.
+    const aligned=tracking&&best>=.035?index:-1
+    for(let k=from;k<=to;k+=jump)match(k)
+    if(best>.54){
+      const centre=index
+      for(let k=Math.max(from,centre-jump);k<=Math.min(to,centre+jump);k++)match(k)
+      if(best>.79&&ratio<1.55){
+        ref.next=index+data.length
+        ref.ratio=ratio
+        data.fill(0)
+        return
+      }
+    }
+    if(aligned<0)return
+    let power=0,cross=0
+    for(let j=0;j<data.length;j++){
+      const y=pcm[aligned+j]
+      power+=y*y
+      cross+=y*data[j]
+    }
+    const gain=cross/power
+    if(gain*gain<ref.ratio*2.2){
+      for(let j=0;j<data.length;j++)data[j]-=gain*pcm[aligned+j]
+    }
+  }
   function listen(s){
     if(!active(s))return
     gate(s,!s.muted)
@@ -203,15 +300,16 @@
     const s=current
     if(s?.kind!=='call')return false
     s.muted=!!value
-    if(s.state==='listening'||s.state==='muted'){
-      s.frames=[]
-      listen(s)
-    }
+    s.frames=[]
+    if(s.reply)gate(s,!s.muted)
+    else if(s.state!=='connecting')listen(s)
     return s.muted
   }
   function chunk(s,data){
     if(!active(s)||!s.receiving||!data.length)return
     clearTimeout(s.noInput)
+    if(s.echo&&s.ctx.currentTime>s.echo.end+.45)s.echo=null
+    if(s.echo)suppressEcho(s,data)
     let sum=0
     for(const x of data)sum+=x*x
     const rms=Math.sqrt(sum/data.length)
@@ -233,26 +331,30 @@
     const dt=data.length/s.rate
     const threshold=Math.max(.007,(s.floor??.002)*3.2)
     if(!s.started){
-      if(rms>threshold)s.onset+=dt
+      // During playout insist on sustained speech rather than a tap or a
+      // cough. The look-back below preserves the first consonant on barge-in.
+      const minLevel=s.echo?Math.max(.016,threshold*1.3):s.reply?Math.max(.009,threshold):threshold
+      if(rms>minLevel)s.onset+=dt
       else{
         s.onset=Math.max(0,s.onset-2*dt)
-        s.floor=Math.min(.05,(s.floor??.002)*.95+rms*.05)
+        if(!s.echo)s.floor=Math.min(.05,(s.floor??.002)*.95+rms*.05)
       }
-      while(s.samples-s.frames[0].length>s.rate*.33)s.samples-=s.frames.shift().length
-      if(s.onset<.075)return
+      const lookBack=s.echo ? .46 : .33
+      while(s.samples-s.frames[0].length>s.rate*lookBack)s.samples-=s.frames.shift().length
+      if(s.onset<(s.echo ? .16 : s.reply ? .14 : .075))return
       s.started=true
       s.voiced=s.onset
+      interrupt(s)
     }else if(rms>threshold*.64){
       s.voiced+=dt
       s.quiet=0
     }else s.quiet+=dt
     if(s.quiet<.76&&s.samples<s.rate*18)return
     if(s.voiced<.14){listen(s);return}
-    gate(s,false)
     while(s.quiet>.20&&s.frames.length>1)s.quiet-=s.frames.pop().length/s.rate
     const frames=s.frames
     s.frames=[]
-    turn(s,frames).catch(e=>fail(s,e))
+    responding(s,signal=>turn(s,frames,signal)).catch(e=>fail(s,e))
   }
   function limit(s){
     if(!active(s)||!s.receiving)return
@@ -272,13 +374,14 @@
       if(!active(s))return
       if(kind==='call'){
         gate(s,false)
-        // A successful API response confirms that the family service is online.
-        // Do not start listening until the greeting has finished playing.
-        if(events.greet){
+        // Keep warm-up optional: the private prerecorded greeting and basic
+        // call continue even on phones without the local conversion engine.
+        try{Promise.resolve(window.familyTone?.warm?.()).catch(()=>{})}catch{}
+        if(events?.greet){
           const hello=await wait(s,request(s,'call-start',{}),12000,'没有接通，请稍后再试')
           if(!active(s))return
-          if(hello?.audio){
-            await speak(s,{...hello,heard:''})
+          if(hello?.audio||hello?.base){
+            return await responding(s,signal=>speak(s,{...hello,heard:''},signal))
           }
         }
         listen(s)
@@ -305,9 +408,9 @@
   function cancel(){
     if(current?.kind==='message')close(current)
   }
-  async function request(s,path,data){
+  async function request(s,path,data,signal=s.ctrl.signal){
     const options={method:data?'POST':'GET',credentials:'same-origin',cache:'no-store',mode:'same-origin',
-      redirect:'error',signal:s.ctrl.signal}
+      redirect:'error',signal}
     if(data){
       options.body=JSON.stringify(data)
       options.headers={'Content-Type':'application/json'}
@@ -318,31 +421,53 @@
         const reply=await res.json().catch(()=>null)
         throw error(typeof reply?.error==='string'?reply.error.slice(0,110):'暂时连不上，请稍后再试',res.status)
       }
-      return data?await res.json():await res.arrayBuffer()
+      return data||res.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()==='application/json'
+        ?await res.json():await res.arrayBuffer()
     }catch(e){
-      if(e.status||!active(s))throw e
+      if(e.status||signal.aborted||!active(s))throw e
       throw error('没有连上家庭群，请检查网络')
     }
   }
-  async function output(s,bytes,onStart){
-    if(!active(s))return
+  async function render(s,reply,signal){
+    if(!reply?.base||signal.aborted||!window.familyTone?.render)return null
+    // base is an intermediate source voice. It must never be played, even
+    // if the phone runs out of memory or conversion finishes after timeout.
+    const ctrl=new AbortController()
+    const cancel=()=>ctrl.abort()
+    signal.addEventListener('abort',cancel,{once:true})
+    try{
+      const result=await wait(s,Promise.resolve(window.familyTone.render(reply,{signal:ctrl.signal})),12000,'语音处理超时',signal)
+      if(result instanceof ArrayBuffer&&result.byteLength>44)return result
+      return null
+    }catch{
+      cancel()
+      if(signal.aborted)throw cancelled()
+      return null
+    }finally{signal.removeEventListener('abort',cancel)}
+  }
+  async function output(s,bytes,onStart,signal=s.ctrl.signal){
+    if(!active(s)||signal.aborted)return
     let audio
-    try{audio=await wait(s,s.ctx.decodeAudioData(bytes),8000,'声音加载超时')}
-    catch{throw error('语音加载失败，请重试')}
-    if(!active(s))return
+    try{audio=await wait(s,s.ctx.decodeAudioData(bytes),8000,'声音加载超时',signal)}
+    catch{throw error('语音加载失败，请重试',422)}
+    if(!active(s)||signal.aborted)return
     const source=s.speaker=s.ctx.createBufferSource()
     source.buffer=audio
     source.connect(s.ctx.destination)
     try{
       await wait(s,new Promise(resolve=>{
         source.onended=resolve
+        if(s.kind==='call'){
+          const at=s.ctx.currentTime
+          s.echo={pcm:audio.getChannelData(0).slice(),at,end:at+audio.duration}
+        }
         source.start()
         onStart?.(audio.duration)
-      }),audio.duration*1000+5000,'播放中断，请重试')
+      }),audio.duration*1000+5000,'播放中断，请重试',signal)
     }finally{
       source.onended=null
       source.disconnect()
-      s.speaker=null
+      if(s.speaker===source)s.speaker=null
     }
   }
   async function play(id,onStart){
@@ -352,7 +477,10 @@
     try{
       await wait(s,s.ctx.resume(),5500,'请重新点击播放')
       if(!active(s))return
-      const bytes=await wait(s,request(s,'audio/'+id),25000,'语音加载超时')
+      const result=await wait(s,request(s,'audio/'+id),25000,'语音加载超时')
+      if(!active(s))return
+      const bytes=result instanceof ArrayBuffer?result:await render(s,result,s.ctrl.signal)
+      if(!bytes)throw error('语音加载失败，请看文字')
       await output(s,bytes,onStart)
     }catch(e){if(active(s))throw e}
     finally{close(s)}
@@ -360,38 +488,46 @@
   function stop(){
     if(current?.kind==='play')close(current)
   }
-  async function turn(s,frames){
-    if(!active(s))return
+  async function turn(s,frames,signal){
+    if(!active(s)||signal.aborted)return
     emit(s,'thinking')
     let reply
     try{
       const data={callId:s.callId,nonce:token(),wav:wave(frames,s.rate,18)}
-      reply=await wait(s,request(s,'call',data),58000,'通话等得太久了，请稍后再试')
+      reply=await wait(s,request(s,'call',data,signal),58000,'通话等得太久了，请稍后再试',signal)
     }catch(e){
-      if(!active(s))return
+      if(!active(s)||signal.aborted)return
       if(e.status!==422)throw e
       emit(s,'missed')
-      await wait(s,null,800)
-      return listen(s)
+      return wait(s,null,800,null,signal)
     }
-    if(!active(s))return
+    if(!active(s)||signal.aborted)return
     if(typeof reply?.text!=='string'||typeof reply?.heard!=='string')throw error('没有收到完整回复')
-    await speak(s,reply)
-    listen(s)
+    await speak(s,reply,signal)
   }
-  async function speak(s,reply){
-    s.events.onTurn?.({heard:reply.heard,text:reply.text,audio:!!reply.audio})
-    if(reply.audio){
+  async function speak(s,reply,signal){
+    if(signal.aborted||!active(s))return
+    s.events.onTurn?.({heard:reply.heard,text:reply.text,audio:!!(reply.audio||reply.base)})
+    const dynamic=await render(s,reply,signal)
+    if(signal.aborted||!active(s))return
+    if(dynamic||reply.audio){
       emit(s,'speaking')
       try{
-        const data=Uint8Array.from(atob(reply.audio),x=>x.charCodeAt(0))
-        await output(s,data.buffer)
+        let played=false
+        if(dynamic){
+          try{
+            await output(s,dynamic,null,signal)
+            played=true
+          }catch(e){if(e.status!==422||!reply.audio)throw e}
+        }
+        if(!played&&!signal.aborted){
+          const data=Uint8Array.from(atob(reply.audio),x=>x.charCodeAt(0))
+          await output(s,data.buffer,null,signal)
+        }
       }catch{throw error('语音播放失败，请看文字或重新通话')}
-      // Ignore speaker tails before enabling the microphone again.
-      await wait(s,null,320)
     }else{
       emit(s,'text')
-      await wait(s,null,1200)
+      await wait(s,null,1200,null,signal)
     }
   }
   function hangup(reason='hangup'){

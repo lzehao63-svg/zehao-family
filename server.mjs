@@ -31,9 +31,10 @@ export function database(file) {
   close:()=>raw.close()
  }
 }
-const assets={'/':'family/index.html','/index.html':'family/index.html','/voice.js':'family/voice.js','/live.js':'family/live.js','/app.js':'family/app.js','/style.css':'family/style.css',
+const assets={'/':'family/index.html','/index.html':'family/index.html','/voice.js':'family/voice.js','/live.js':'family/live.js','/tone.js':'family/tone.js','/tone-worker.mjs':'family/tone-worker.mjs','/openvoice.mjs':'family/openvoice.mjs','/app.js':'family/app.js','/style.css':'family/style.css',
  '/media/icons.svg':'docs/media/icons.svg','/media/home.webp':'docs/media/home.webp','/favicon.ico':'docs/media/icon.png'}
-const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',svg:'image/svg+xml',webp:'image/webp',png:'image/png'}
+const libraries=JSON.parse(readFileSync(root+'cloud/tone-assets.json','utf8'))
+const mime={mjs:'text/javascript; charset=utf-8',wasm:'application/wasm',bin:'application/octet-stream',txt:'text/plain; charset=utf-8',html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',svg:'image/svg+xml',webp:'image/webp',png:'image/png'}
 export function makeServer(env,db,provider=fetch,voice){
  const site=new URL(env.SITE_ORIGIN)
  const avatar=readFileSync(new URL('./docs/media/icon.png',import.meta.url))
@@ -44,10 +45,13 @@ export function makeServer(env,db,provider=fetch,voice){
    if(req.headers.host!==site.host || !/^\/(?![\/\\])/.test(req.url))return fail(403)
    const url=new URL(req.url,site)
    if(url.origin!==site.origin)return fail(403)
-   if(Object.hasOwn(assets,url.pathname) && ['GET','HEAD'].includes(req.method)){
-    const file=assets[url.pathname]
+   const lib=env.FAMILY_TONE==='1'&&url.pathname.startsWith('/tone-v1/')&&Object.hasOwn(libraries,url.pathname.slice(9))
+   if((Object.hasOwn(assets,url.pathname)||lib) && ['GET','HEAD'].includes(req.method)){
+    const file=lib?'cloud/tone-assets/'+url.pathname.slice(9):assets[url.pathname]
     const bytes=readFileSync(new URL(file,import.meta.url))
-    res.writeHead(200,{...headers,'Content-Type':mime[file.split('.').pop()],'Content-Length':bytes.length})
+    const isolation={'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'}
+    if(file.endsWith('.mjs'))isolation['Content-Security-Policy']="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+    res.writeHead(200,{...headers,...isolation,'Content-Type':mime[file.split('.').pop()],'Content-Length':bytes.length})
     res.end(req.method==='HEAD'?undefined:bytes)
     return
    }
