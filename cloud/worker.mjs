@@ -2,12 +2,13 @@ import {api,headers} from '../group.mjs'
 function store(binding){
  const statement=(sql,args)=>args.length?binding.prepare(sql).bind(...args):binding.prepare(sql)
  return {
+  batch:steps=>binding.batch(steps.map(({sql,params})=>statement(sql,params))),
   first:(sql,...p)=>statement(sql,p).first(),
   all:async (sql,...p)=>(await statement(sql,p).all()).results,
   run:(sql,...p)=>statement(sql,p).run()
  }
 }
-const files=new Set(['/','/app.js','/voice.js','/style.css','/media/icons.svg','/media/home.webp','/media/LUCIDE-LICENSE.txt'])
+const files=new Set(['/','/app.js','/voice.js','/live.js','/style.css','/media/icons.svg','/media/home.webp','/media/LUCIDE-LICENSE.txt'])
 export default {
  async fetch(req,env){
   try{

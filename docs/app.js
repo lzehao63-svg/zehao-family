@@ -68,8 +68,9 @@ sheet.onclick=e=>{
 }
 const demo=publicRoom
 if(demo)$('demo').hidden=false
-let speech={}, speakingMode=false, working=false
+let speech={}, speakingMode=false, working=false, dictating=false, cloudVoice=false
 const voice=null
+const live=null,tools=null
 function stopReading(){
   const previous=playing
   if(!previous)return
@@ -78,7 +79,7 @@ function stopReading(){
     previous.btn.classList.remove('reading')
     synth.cancel()
   }else{
-    voice.stop()
+    previous.player.stop()
     previous.reset()
   }
 }
@@ -102,22 +103,26 @@ function readSystem(btn){
   try{synth.speak(utt)}catch{utt.onerror()}
 }
 synth?.getVoices()
-function mode(on){
+function mode(on,asText=false){
   speakingMode=on
-  if(on && speech.asr && voice)notice('录音会发到家用 Mac 转文字，核对后手动发送。每次最多 28 秒。',0)
+  dictating=on&&asText
+  const useHold=cloudVoice&&on&&!asText
+  if(cloudVoice)tools.mode(on,asText)
+  else if(on && speech.asr && voice)notice('录音会发到家用 Mac 转文字，核对后手动发送。每次最多 28 秒。',0)
   else if(!on && !recording && $('notice').textContent.startsWith('录音会发到'))notice()
-  $('mic').title=on?'切换到键盘':'切换到语音输入'
+  $('mic').title=on?'切换到键盘':cloudVoice?'切换到语音消息':'切换到语音输入'
   $('mic').setAttribute('aria-label',$('mic').title)
   $('mic').replaceChildren(icon(on?'Keyboard':'AudioLines'))
   input.hidden=on
-  $('record').hidden=!on
+  $('record').hidden=!on||useHold
   $('record').textContent='点一下 说话'
   updateInput()
 }
 function stopMic(){
   const rec=recording
   recording=null
-  if(rec===voice && voice)voice.cancel()
+  if(rec===live && live)tools.cancel()
+  else if(rec===voice && voice)voice.cancel()
   else rec?.abort()
   working=false
   mode(false)
@@ -321,11 +326,13 @@ function textBubble(id,text,author){
   bubble.onpointerup=bubble.onpointercancel=bubble.onpointerleave=()=>clearTimeout(hold)
   return bubble
 }
-function voiceBubble(content,id,text){
+function voiceBubble(content,id,text,author,player,duration){
   const controls=element('div','voiceControls')
   const play=button('',togglePlay,null,'bubble voiceClip')
   const toggle=button('看文字',()=>expand(transcript.hidden),null,'showText')
-  const transcript=textBubble(id,text,'ai')
+  const transcript=textBubble(id,text,author)
+  const canRead=!!text&&text!=='语音消息'
+  toggle.hidden=!canRead
   transcript.id='transcript-'+id
   transcript.classList.add('transcript')
   transcript.hidden=true
@@ -334,7 +341,9 @@ function voiceBubble(content,id,text){
   play.setAttribute('aria-live','polite')
   controls.append(play,toggle)
   content.append(controls,transcript)
-  let seconds=''
+  let seconds=Number.isFinite(duration)&&duration>0?Math.ceil(duration)+'秒':''
+  const name=displayName(author)
+  const loading=player===voice?'合成中':'加载中'
   function expand(show){
     const follow=bottom()
     if(!show && playing?.btn===transcript)stopReading()
@@ -347,10 +356,10 @@ function voiceBubble(content,id,text){
   function state(value){
     play.dataset.state=value
     const [symbol,label,description]={
-      idle:['Volume2',seconds||'播放','播放分身语音'+seconds],
-      loading:['LoaderCircle','合成中 · 停止','正在合成，点击停止'],
-      playing:['Square','停止 '+seconds,'停止播放分身语音'],
-      error:['RotateCcw','播放失败，重试','播放失败，重试分身语音']
+      idle:['Volume2',seconds||'播放','播放'+name+'的语音 '+seconds],
+      loading:['LoaderCircle',loading+' · 停止',loading+'，点击停止'],
+      playing:['Square','停止 '+seconds,'停止播放'+name+'的语音'],
+      error:['RotateCcw','播放失败，重试','播放失败，重试'+name+'的语音']
     }[value]
     play.replaceChildren(icon(symbol),label)
     play.setAttribute('aria-label',description)
@@ -360,10 +369,10 @@ function voiceBubble(content,id,text){
     const same=playing?.btn===play
     stopReading()
     if(same || !session || document.hidden)return
-    const current=playing={btn:play,reset:()=>state('idle')}
+    const current=playing={btn:play,player,reset:()=>state('idle')}
     state('loading')
     try{
-      await voice.play(id,duration=>{
+      await player.play(id,duration=>{
         if(playing!==current)return
         seconds=Number.isFinite(duration)&&duration>0?Math.ceil(duration)+'秒':''
         state('playing')
@@ -374,12 +383,12 @@ function voiceBubble(content,id,text){
       if(e.status===401)return lock('登录已过期，请重新输入手机号。')
       playing=null
       state('error')
-      expand(true)
+      if(canRead)expand(true)
     }
   }
   state('idle')
 }
-function message({id,text,author,at,image,voice:isVoice,retryNonce},animate){
+function message({id,text,author,at,image,voice:isVoice,audio,seconds,retryNonce},animate){
   const own=author===session, row=element('article','row'+(own?' me':'')+(animate?' new':''))
   row.dataset.id=id
   row.dataset.at=at
@@ -403,8 +412,9 @@ function message({id,text,author,at,image,voice:isVoice,retryNonce},animate){
     photo.append(img)
     photo.onclick=()=>viewPhoto(img.src,id,own)
     content.append(photo)
-  }else if(text==='图片已删除') content.append(element('p','deleted',text))
-  else if(!readOnly() && !demo && voice && author==='ai' && isVoice===true)voiceBubble(content,id,text)
+  }else if(cloudVoice && audio===true)voiceBubble(content,id,text,author,live,seconds)
+  else if(text==='图片已删除') content.append(element('p','deleted',text))
+  else if(!readOnly() && !demo && voice && author==='ai' && isVoice===true)voiceBubble(content,id,text,author,voice)
   else content.append(textBubble(id,text,author))
   if(own && retryNonce && !readOnly()){
     const again=button('重试回复',async()=>{
@@ -508,7 +518,7 @@ function tray(show){
   if(follow)scrollDown()
 }
 $('plus').onclick=()=>tray($('tray').hidden)
-$('talk').onclick=()=>{tray(false);mode(true)}
+$('talk').onclick=()=>{tray(false);mode(true,true)}
 $('notes').onclick=()=>{tray(false);memories()}
 $('photo').onclick=$('pick').onclick=()=>{if(!readOnly())$('library').click()}
 $('take').onclick=()=>{if(!readOnly())$('camera').click()}
@@ -583,6 +593,7 @@ function updateInput(){
   $('plus').hidden=!$('send').hidden
   $('photo').disabled=$('plus').disabled=!!current||!!recording||!synced
   $('record').classList.toggle('listening',!!recording)
+  if(cloudVoice)tools.update()
   fitText()
   if(session && follow) scrollDown()
 }
@@ -603,14 +614,14 @@ function nonce(){
 function clearFailure(){failed=null;$('failure').hidden=true;$('reason').textContent=''}
 function showFailure(task,reason){
   failed=task
-  const label=task.image?'图片':task.text.slice(0,20)+(task.text.length>20?'…':'')
+  const label=task.image?'图片':task.wav?'语音消息':task.text.slice(0,20)+(task.text.length>20?'…':'')
   $('reason').textContent=reason.replace(/[。！]$/,'')+'。「'+label+'」'
   $('failure').hidden=false
 }
 async function send(retry,image,inline=false){
   if(!session || readOnly() || !synced || current || recording) return
   const task=retry || (image?{image,nonce:nonce()}:{text:input.value.trim(),nonce:nonce()})
-  if(!task.text&&!task.image) return
+  if(!task.text&&!task.image&&!task.wav) return
   if(!retry && failed){
     notice('请先重试上一条，或点关闭后发送新消息')
     return
@@ -619,15 +630,18 @@ async function send(retry,image,inline=false){
   stopReading()
   clearFailure()
   if(!retry&&!task.image) input.value=''
-  if(speakingMode)mode(false)
+  if(speakingMode&&!task.wav)mode(false)
   tray(false)
   updateInput()
   scrollDown()
   if(inline)notice()
   if(task.image)notice('正在发送图片…',1400)
+  if(task.wav)notice('正在发送语音…',0)
   const tick=setTimeout(refresh,300)
+  let warning=''
   try{
-    await api(task.image?'image':'chat',task)
+    const result=await api(task.image?'image':task.wav?'voice-message':'chat',task)
+    warning=result?.warning||''
     return true
   }catch(e){
     if(current!==task) return
@@ -637,7 +651,7 @@ async function send(retry,image,inline=false){
     clearTimeout(tick)
     if(current===task){
       current=null
-      if(!inline)notice()
+      if(!inline)notice(warning,5100)
       updateInput()
       refresh()
     }
@@ -730,6 +744,7 @@ function settings(){
     :readOnly()?'你可以查看爸妈的群消息、照片和分身回复，不能在这里发消息或修改记录。'
     :'群里“儿子”的消息由 AI 回复。择好也能看群消息和照片。生成回复时只用当条文字、近期话题类别和相关记忆，照片不发给 AI。重要安排请跟择好确认。'
   const options=readOnly()?[]:[button('家庭记忆',()=>memories(),'NotebookPen','option')]
+  if(cloudVoice)options.push(tools.privacy())
   open('聊天设置',members,size,...options,
     element('p','',description),
     button(demo?'重置演示':'退出本设备',confirmLogout,'LogOut','cancel danger'))
@@ -746,9 +761,12 @@ function confirmLogout(){
 }
 function lock(){stopReading();if(recording)stopMic(); clearTimeout(pollTimer)}
 function enter({me}){
+  const enabled=false
   if(!['dad','mom','viewer'].includes(me)) throw new Error('登录信息无效，请重新进入')
   stopReading()
   session=me
+  cloudVoice=!!tools&&enabled===true
+  tools?.configure(cloudVoice)
   $('chatOnly').hidden=true
   const token=generation
   $('composer').hidden=readOnly()
@@ -760,7 +778,7 @@ function enter({me}){
   if(!readOnly())voice?.status().then(result=>{
     if(token!==generation)return
     speech=result
-    if(speakingMode && !recording)mode(true)
+    if(speakingMode && !recording)mode(true,dictating)
   }).catch(()=>{})
 
   $('gate').hidden=true
@@ -788,7 +806,7 @@ async function check(){
 }
 $('recheck').onclick=check
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){stopReading();if(recording){stopMic();notice()}clearTimeout(pollTimer)}
+  if(document.hidden){tools?.end();stopReading();if(recording){stopMic();notice()}clearTimeout(pollTimer)}
   else refresh()
 })
 window.addEventListener('online',refresh)

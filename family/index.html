@@ -11,6 +11,7 @@
   <title>我们一家</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="voice.js"></script>
+  <script defer src="live.js"></script>
   <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -26,7 +27,7 @@
         <p id="loginHint">每人可登录一台设备，换设备前请先退出。</p>
         <p class="error" id="loginError" role="alert"></p>
         <button class="primary" id="enter" type="submit">进入家庭群</button>
-        <p class="privacy"><i data-icon="LockKeyhole"></i>消息、照片和家庭记忆保存在服务器上。DeepSeek 只接收当条文字、近期话题类别和相关记忆。重要安排请与本人确认。</p>
+        <p class="privacy"><i data-icon="LockKeyhole"></i>群消息、照片和家庭记忆保存在服务器上。使用语音时会说明转写方式。重要安排请与本人确认。</p>
       </form>
       <button id="recheck" hidden class="primary">重新连接</button>
       <noscript>请启用 JavaScript 后重新打开。</noscript>
@@ -65,6 +66,7 @@
         <button id="mic" type="button" class="round" aria-label="切换到语音输入" title="语音输入"><i data-icon="AudioLines"></i></button>
         <textarea id="text" rows="1" autocomplete="off" maxlength="600" aria-label="输入消息，最多 600 个字" enterkeyhint="send"></textarea>
         <button id="record" type="button" hidden>点一下 说话</button>
+        <button id="hold" type="button" hidden aria-describedby="holdHelp">按住 说话</button>
         <button id="photo" type="button" title="从相册选择" aria-label="从相册选择图片"><i data-icon="Image"></i></button>
         <button id="plus" type="button" aria-label="更多发送方式" aria-expanded="false" aria-controls="tray"><i data-icon="CirclePlus"></i></button>
         <button id="send" type="submit" hidden>发送</button>
@@ -72,13 +74,48 @@
       <div id="tray" hidden>
         <button id="pick"><i data-icon="Image"></i>相册</button>
         <button id="take"><i data-icon="Camera"></i>拍摄</button>
+        <button id="call" hidden aria-haspopup="dialog"><i data-icon="Phone"></i>语音通话</button>
         <button id="talk"><i data-icon="Mic"></i>语音输入</button>
         <button id="notes"><i data-icon="NotebookPen"></i>家庭记忆</button>
       </div>
       <input id="library" type="file" accept="image/*" hidden>
       <input id="camera" type="file" accept="image/*" capture="environment" hidden>
     </footer>
+    <div id="voiceCapture" hidden>
+      <span id="holdHelp" class="srOnly">按住说话，松开发送，上滑取消。也可以点一下录音，再点一下发送。</span>
+      <div class="capturePanel" id="holding" hidden>
+        <div class="captureMeter" aria-hidden="true"><i data-icon="Mic"></i><i data-icon="X"></i></div>
+        <time id="holdTime"></time>
+        <p id="holdHint" role="status"></p>
+        <button id="holdCancel" hidden>取消</button>
+      </div>
+    </div>
   </div>
+  <dialog id="callScreen" aria-labelledby="callName" aria-describedby="callPrompt">
+    <div class="callLayout">
+      <div class="callHeading"><i data-icon="Phone"></i>AI 语音通话<time id="callTime" hidden></time></div>
+      <div class="callPerson">
+        <div id="callPortrait" aria-hidden="true"></div>
+        <h2 id="callName">儿子</h2>
+        <div class="callActivity">
+          <div class="callBars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+          <span id="callStatus" role="status"></span>
+        </div>
+      </div>
+      <div class="callTranscript">
+        <p id="callPrompt"></p>
+        <div aria-live="polite" aria-atomic="true">
+          <p id="callHeard"></p>
+          <p id="callReply"></p>
+        </div>
+      </div>
+      <div class="callButtons">
+        <button id="callMute" aria-pressed="false" hidden><span><i data-icon="Mic"></i></span>静音</button>
+        <button id="callEnd"><span><i data-icon="PhoneOff"></i></span>挂断</button>
+        <button id="callStart"><span><i data-icon="Phone"></i></span>开始通话</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="sheet" aria-labelledby="heading">
     <div class="sheetTop"><h2 id="heading"></h2><button id="close" aria-label="关闭"><i data-icon="X"></i></button></div>
     <div id="panel"></div>

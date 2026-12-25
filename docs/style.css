@@ -108,7 +108,7 @@ input:focus,#panel textarea:focus{outline:none;border-bottom-color:var(--green)}
   background:var(--paper);border-bottom:1px solid var(--line)
 }
 #roomTitle{grid-column:2;min-width:0;font-size:17px;font-weight:600;line-height:24px}
-header button,#composer button:not(#send,#record),#close,#dismiss{height:44px;width:44px;border-radius:50%;flex:none}
+header button,#composer button:not(#send,#record,#hold),#close,#dismiss{height:44px;width:44px;border-radius:50%;flex:none}
 #more svg{stroke-width:3.2;width:25px;height:25px}
 #chatOnly{margin:0;background:#fff6dc;color:#624606;flex:none}
 #chatOnly,#network,#notice,#failure{text-align:center;padding:8px var(--pad);font-size:15px;overflow-wrap:anywhere}
@@ -145,6 +145,9 @@ header button,#composer button:not(#send,#record),#close,#dismiss{height:44px;wi
 .bubble.reading{box-shadow:0 0 0 2px #07af5c;animation:pulse 1s ease-in-out infinite alternate}
 .voiceControls{display:flex;align-items:center;flex-wrap:wrap;gap:0 4px}
 .voiceClip{display:inline-flex;justify-content:flex-start;gap:10px;min-width:104px;min-height:44px;user-select:none;-webkit-user-select:none;font-size:max(16px,calc(var(--size) - 1px))}
+.me .voiceControls{flex-direction:row-reverse;justify-content:flex-start}
+.me .voiceClip{flex-direction:row-reverse;margin-left:0}
+.me .voiceClip[data-state=idle] svg{transform:scaleX(-1)}
 .voiceClip[data-state=playing]{color:var(--action)}
 .voiceClip[data-state=playing] svg{fill:currentColor;width:18px}
 .voiceClip[data-state=loading] svg{animation:spin 1s linear infinite}
@@ -165,7 +168,7 @@ footer{flex:none;position:relative;background:#f7f7f7;border-top:1px solid var(-
 #composer{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:end;gap:0;padding:6px calc(var(--pad) - 7px)}
 #composer>*{grid-row:1}
 #mic{grid-column:1}
-#text,#record{grid-column:2;width:calc(100% - 8px)}
+#text,#record,#hold{grid-column:2;width:calc(100% - 8px)}
 #photo{grid-column:3}
 #plus,#send{grid-column:4;justify-self:center}
 #composer [hidden]{pointer-events:none}
@@ -173,12 +176,12 @@ footer{flex:none;position:relative;background:#f7f7f7;border-top:1px solid var(-
 #composer #plus svg{width:31px;height:31px;transition:transform .25s var(--ease)}
 #plus[aria-expanded=true] svg{transform:rotate(45deg)}
 #composer #mic svg{height:27px;width:27px;border:1.9px solid;border-radius:50%;padding:3px;stroke-width:2}
-#text,#record{flex:1;min-width:0;background:white;padding:8px 10px;margin:2px 4px;border-radius:5px;min-height:40px;resize:none;caret-color:var(--green);font-size:var(--size);line-height:24px;max-height:min(144px,27vh);overflow-y:auto}
+#text,#record,#hold{flex:1;min-width:0;background:white;padding:8px 10px;margin:2px 4px;border-radius:5px;min-height:40px;resize:none;caret-color:var(--green);font-size:var(--size);line-height:24px;max-height:min(144px,27vh);overflow-y:auto}
 #text:focus{outline:0;box-shadow:0 0 0 1px #00000009}
-#record{font-weight:500;min-height:40px;padding:8px 3px;line-height:1.4}
-#record.listening{background:#e1f5e9;color:var(--action)}
+#record,#hold{font-weight:500;min-height:40px;padding:8px 3px;line-height:1.4}
+#record.listening,#hold.listening{background:#e1f5e9;color:var(--action)}
 #send{align-self:flex-end;background:var(--green);color:white;margin:4px 4px 4px 0;padding:6px 13px;min-height:36px;font-size:16px;border-radius:5px}
-#tray{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:20px var(--pad) 24px;border-top:1px solid var(--line);overflow:auto;max-height:42vh}
+#tray{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;padding:20px var(--pad) 24px;border-top:1px solid var(--line);overflow:auto;max-height:42vh}
 #tray button{flex-direction:column;font-size:13px;color:#585858;gap:6px}
 #tray svg{height:clamp(50px,15vw,64px);width:clamp(50px,15vw,64px);padding:clamp(12px,3.6vw,17px);background:white;border-radius:13px;color:#171717;stroke-width:1.5}
 dialog{width:min(100%,500px);margin:auto auto 0;inset:auto 0 0;border:0;border-radius:16px 16px 0 0;max-width:none;max-height:min(90vh,var(--vh,90dvh));padding:0 20px calc(24px + env(safe-area-inset-bottom));overflow-y:auto;overscroll-behavior:contain;background:#fff;color:#191919}
@@ -208,16 +211,143 @@ dialog.leaving::backdrop{animation:fade .17s reverse both}
 .viewer #panel p{color:#ddd}
 .fullImage{max-width:100%;max-height:calc(100dvh - 152px - env(safe-area-inset-bottom) - env(safe-area-inset-top));margin:auto;cursor:zoom-out;object-fit:contain;touch-action:pinch-zoom}
 .remove{color:white;padding:0 16px 8px}
+.srOnly{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#hold{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#hold:enabled:hover{background-color:#fafafa}
+#hold.listening{background-color:#deebe4;color:var(--action)}
+#hold.listening:enabled{transform:none}
+.capturePanel{
+  --level:0;position:absolute;inset-inline:0;top:clamp(64px,calc(45% - 92px),calc(100% - 270px));
+  width:min(188px,calc(100% - 40px));margin:auto;padding:24px 14px 15px;
+  display:flex;align-items:center;flex-direction:column;gap:7px;
+  background:#2a2b2c;color:#fff;border-radius:16px;box-shadow:0 10px 34px #0002;
+  z-index:3;pointer-events:none;transition:background-color .15s,opacity .18s,transform .18s;
+}
+.captureMeter{
+  position:relative;display:grid;place-items:center;height:68px;width:68px;
+  border-radius:50%;background:#16b866;color:white;transition:background .15s
+}
+.captureMeter::after{
+  content:"";position:absolute;inset:-4px;border:1px solid #fff6;border-radius:inherit;
+  transform:scale(calc(1 + var(--level)*.23));background:#ffffff12;transition:transform .09s linear
+}
+.captureMeter svg{width:34px;height:34px}
+.captureMeter svg+svg,.discard .captureMeter svg:first-child{display:none}
+.discard .captureMeter svg+svg{display:block}
+.capturePanel.discard{background:#8a2727}
+.discard .captureMeter{background:#c83c3d}
+#holdTime{font-size:16px;line-height:1.25;margin:6px 0 0;color:inherit;font-variant-numeric:tabular-nums}
+#holdHint{font-size:16px;text-align:center}
+#holdCancel{width:100%;background:#fff2;border-radius:8px;color:#fff;pointer-events:auto}
+#callScreen{
+  --level:0;position:fixed;inset:var(--top,0) 0 auto;margin:0;
+  width:100%;height:100vh;height:var(--vh,100dvh);max-height:none;max-width:none;
+  padding:0;border-radius:0;color:white;overflow:auto;background:#222a2d;
+  background:radial-gradient(ellipse at 50% 8%,#736251 0%,#403d3a 34%,transparent 73%),linear-gradient(160deg,#3b4447,#151b21 74%);
+}
+#callScreen::backdrop{background:#151b21}
+#callScreen[open]{animation:connect .3s var(--ease)}
+#callScreen.leaving{animation:connect .16s ease-in reverse both}
+.callLayout{
+  width:min(100%,540px);min-height:100%;margin:auto;
+  padding:max(calc(16px + env(safe-area-inset-top)),4vh) max(24px,env(safe-area-inset-right)) max(calc(24px + env(safe-area-inset-bottom)),5vh) max(24px,env(safe-area-inset-left));
+  display:grid;grid-template-rows:auto minmax(min-content,1.28fr) minmax(min-content,.76fr) auto;
+  gap:clamp(16px,3vh,30px);text-align:center
+}
+.callHeading,.callActivity{
+  display:flex;align-items:center;justify-content:center;gap:7px;color:#fffdf4d9;
+  font-size:15px;line-height:24px;min-height:24px;letter-spacing:.02em
+}
+.callHeading svg{width:17px;height:17px}
+#callTime{margin:0 0 0 5px;color:inherit;font-size:inherit;font-variant-numeric:tabular-nums}
+.callPerson{align-self:center;animation:reveal .35s var(--ease)}
+#callPortrait{
+  position:relative;margin:10px auto clamp(20px,4vh,34px);
+  width:clamp(92px,17vh,154px);aspect-ratio:1;display:grid;place-items:center;
+  background:#88785f;border-radius:28%;font-size:48px;box-shadow:0 12px 38px #0e0c092a
+}
+#callPortrait img{
+  position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;
+  box-shadow:0 0 0 1px #ffffff24;animation:fade .3s ease
+}
+#callPortrait::before,#callPortrait::after{
+  content:"";position:absolute;inset:-6px;pointer-events:none;border:1px solid #ffffff58;
+  border-radius:inherit;opacity:0;transition:opacity .25s,transform .12s
+}
+#callScreen[data-state=listening] #callPortrait::after{opacity:.74;transform:scale(calc(1 + .2*var(--level)))}
+#callScreen[data-state=speaking] #callPortrait::before,#callScreen[data-state=speaking] #callPortrait::after{animation:echo 1.6s ease-out infinite}
+#callScreen[data-state=speaking] #callPortrait::after{animation-delay:.8s}
+#callName{font-size:30px;font-weight:520;line-height:1.35}
+.callActivity{font-size:max(16px,calc(var(--size) - 1px));margin-top:8px}
+.callBars{display:none;height:20px;align-items:center;gap:3px;color:#73eca9}
+:is([data-state=listening],[data-state=speaking],[data-state=thinking]) .callBars{display:flex}
+.callBars i{width:3px;height:5px;border-radius:3px;background:currentColor;transition:height .09s}
+.callBars i:nth-child(odd){height:calc(4px + 8px*var(--level))}
+.callBars i:nth-child(even){height:calc(5px + 11px*var(--level))}
+.callBars i:nth-child(3){height:calc(6px + 15px*var(--level))}
+:is([data-state=speaking],[data-state=thinking]) .callBars i{animation:bars .8s infinite alternate}
+.callBars i:nth-child(2){animation-delay:-.25s}
+.callBars i:nth-child(3){animation-delay:-.55s}
+.callBars i:nth-child(4){animation-delay:-.33s}
+.callBars i:nth-child(5){animation-delay:-.15s}
+[data-state=thinking] .callBars{color:#fff9}
+.callTranscript{
+  align-self:center;max-width:100%;min-width:0;max-height:26vh;max-height:26dvh;
+  padding:6px 4px;overflow-y:auto;overflow-wrap:anywhere;overscroll-behavior:contain;
+  text-wrap:pretty;line-height:1.58;
+}
+.callTranscript p:not(:empty){animation:reveal .2s var(--ease)}
+#callPrompt,#callHeard{font-size:var(--size);color:#fffe}
+#callHeard{color:#ffffffbd}
+#callReply{font-size:calc(var(--size) + 4px);font-weight:500;margin-top:9px}
+#callScreen[data-state=error] #callPrompt{color:#ffdddd}
+.callButtons{
+  display:flex;justify-content:space-evenly;align-items:center;gap:16px;
+  margin:auto 0 0;animation:rise .3s var(--ease)
+}
+#callScreen button{
+  flex-direction:column;gap:10px;min-width:94px;min-height:96px;
+  border-radius:16px;font-size:max(15px,calc(var(--size) - 2px));
+}
+#callScreen button:focus-visible{outline:2px solid white;outline-offset:4px}
+#callScreen button span{
+  width:clamp(64px,9vh,80px);aspect-ratio:1;border-radius:50%;background:#ffffff27;
+  color:white;display:grid;place-items:center;transition:color .2s,background .2s,transform .2s;
+  box-shadow:0 3px 20px #0001
+}
+#callScreen button svg{width:29px;height:29px;stroke-width:1.9}
+#callScreen #callStart span{background:#06b75d}
+#callScreen #callEnd.ending span{background:#ed4248}
+#callScreen #callMute[aria-pressed=true] span{background:white;color:#1b272b}
+#callScreen button:enabled:hover{background:transparent}
+#callScreen button:enabled:hover span{transform:scale(1.035)}
+#callScreen button:enabled:active span{transform:scale(.93)}
+@media(max-height:535px){
+  .callLayout{gap:10px;padding-block:calc(10px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-bottom))}
+  .callPerson{display:grid;grid-template-columns:74px auto;align-items:center;justify-content:center;column-gap:18px}
+  #callName{font-size:23px}
+  #callPortrait{grid-row:span 2;width:70px;margin:0}
+  .callActivity{margin:0}
+  #callScreen button span{width:56px}
+  #callScreen button{gap:6px;min-height:78px}
+  .capturePanel{flex-direction:row;flex-wrap:wrap;justify-content:center;width:min(320px,85%);padding:12px}
+  .captureMeter{width:40px;height:40px}
+  .captureMeter svg{width:25px;height:25px}
+}
+@keyframes connect{from{opacity:.15;transform:translateY(12px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes echo{from{opacity:.73;transform:scale(1)}to{opacity:0;transform:scale(1.32)}}
+@keyframes bars{0%,100%{transform:scaleY(1)}46%{transform:scaleY(2.7)}}
+
 @keyframes fade{from{opacity:0}to{opacity:1}}
 @keyframes reveal{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
 @keyframes rise{from{opacity:.15;transform:translateY(25%)}to{opacity:1;transform:none}}
 @keyframes pulse{from{opacity:.6}to{opacity:1}}
-#chat,.new,.retryReply,#panel>*,#tray,#failure,#chatOnly,#network,#login,#notice,#latest,#send,#plus,#record,#text,#empty{animation:reveal .22s var(--ease)}
+#chat,.new,.retryReply,#panel>*,#tray,#failure,#chatOnly,#network,#login,#notice,#latest,#send,#plus,#record,#hold,#holding,#text,#empty{animation:reveal .22s var(--ease)}
 ::view-transition-old(root){animation:fade .18s ease reverse}
 ::view-transition-new(root){animation:reveal .3s var(--ease)}
 @supports (transition-behavior:allow-discrete){
-  :is(.transcript,.retryReply,#tray,#failure,#chatOnly,#network,#notice,#latest,#send,#plus,#record,#text,#empty,#login,#history,#loading){transition:opacity .16s ease,display .16s allow-discrete,background-color .18s,transform .18s var(--ease)}
-  :is(.transcript,.retryReply,#tray,#failure,#chatOnly,#network,#notice,#latest,#send,#plus,#record,#text,#empty,#login,#history,#loading)[hidden]{opacity:0}
+  :is(.transcript,.retryReply,#tray,#failure,#chatOnly,#network,#notice,#latest,#send,#plus,#record,#hold,#holding,#text,#empty,#login,#history,#loading){transition:opacity .16s ease,display .16s allow-discrete,background-color .18s,transform .18s var(--ease)}
+  :is(.transcript,.retryReply,#tray,#failure,#chatOnly,#network,#notice,#latest,#send,#plus,#record,#hold,#holding,#text,#empty,#login,#history,#loading)[hidden]{opacity:0}
 }
 @media(hover:hover){
   button:enabled:hover{background-color:#00000009;transform:scale(1.02)}
@@ -227,6 +357,6 @@ dialog.leaving::backdrop{animation:fade .17s reverse both}
   .primary.danger:enabled:hover{background:#b12624}
 }
 button:enabled:active{transform:scale(.96);filter:brightness(.93)}
-@media(min-width:650px){dialog:not(.viewer){inset:0;margin:auto;border-radius:16px;padding-inline:24px}#main{padding-bottom:30px}}
-@media(max-width:355px){#composer button:not(#send,#record){width:40px}#send{padding-inline:10px}.content{max-width:83%}.row{gap:0 9px}#tray{gap:4px}}
+@media(min-width:650px){dialog:not(.viewer):not(#callScreen){inset:0;margin:auto;border-radius:16px;padding-inline:24px}#main{padding-bottom:30px}}
+@media(max-width:355px){#composer button:not(#send,#record,#hold){width:40px}#send{padding-inline:10px}.content{max-width:83%}.row{gap:0 9px}#tray{gap:4px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after,::backdrop{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

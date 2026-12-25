@@ -31,3 +31,27 @@ CREATE TABLE IF NOT EXISTS family_viewer (
   slot INTEGER PRIMARY KEY CHECK(slot=1),
   challenge TEXT UNIQUE, until_ms INTEGER NOT NULL, session TEXT UNIQUE, expires INTEGER
 );
+
+-- Only synthesized phrases, no enrollment samples. Read through authorized messages only.
+CREATE TABLE IF NOT EXISTS speech_bank (
+ code TEXT PRIMARY KEY, label TEXT NOT NULL UNIQUE, topic TEXT NOT NULL,
+ wav TEXT NOT NULL, seconds INTEGER NOT NULL CHECK(seconds BETWEEN 1 AND 20)
+);
+CREATE TABLE IF NOT EXISTS spoken (
+ author TEXT NOT NULL CHECK(author IN ('dad','mom')), nonce TEXT NOT NULL,
+ digest TEXT NOT NULL, wav TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes BETWEEN 8044 AND 800044),
+ seconds INTEGER NOT NULL, transcript TEXT NOT NULL, at INTEGER NOT NULL,
+ PRIMARY KEY(author,nonce)
+);
+CREATE TRIGGER IF NOT EXISTS spoken_message AFTER INSERT ON spoken BEGIN
+ INSERT INTO messages(author,nonce,text,at,done) VALUES(NEW.author,NEW.nonce,NEW.transcript,NEW.at,NEW.transcript='语音消息');
+END;
+CREATE TABLE IF NOT EXISTS reply_audio (
+ message_id INTEGER PRIMARY KEY REFERENCES messages(id), code TEXT NOT NULL REFERENCES speech_bank(code)
+);
+-- Calls never store audio or free-form transcripts. Short-lived replay protection and topic hints.
+CREATE TABLE IF NOT EXISTS call_turn (
+ token TEXT PRIMARY KEY, room TEXT NOT NULL, expires INTEGER NOT NULL, topic TEXT NOT NULL DEFAULT '', cue TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS turn_expiry ON call_turn(expires);
+CREATE INDEX IF NOT EXISTS turn_lookup ON call_turn(room,expires);

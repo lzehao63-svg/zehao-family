@@ -1,3 +1,4 @@
+import {validateWav,recordMessage,recognize,beginCallTurn,quickVoice,speechChoices,attachReply,spokenSafety,playback,audioFields} from './cloud-audio.mjs'
 import {noteKind,wantsVoice} from './notes.mjs'
 import {bodyLimit,savePhoto,getPhoto,deletePhoto,present} from './media.mjs'
 import {createHash,createHmac,randomBytes} from 'node:crypto'
@@ -70,8 +71,8 @@ async function limit(db,kind,period,max,now=Date.now()){
  const row=await db.first('INSERT INTO limits(kind,bucket,n) VALUES(?,?,1) ON CONFLICT(kind) DO UPDATE SET bucket=excluded.bucket,n=CASE WHEN limits.bucket=excluded.bucket THEN limits.n+1 ELSE 1 END RETURNING n',kind,Math.floor(now/period))
  if(row.n>max)throw safe(429,kind==='daily'?'今天的 AI 回复额度用完了，明天再试吧':'操作有点频繁，请稍后再试')
 }
-export async function generate(key,provider,payload) {
- const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),45000)
+export async function generate(key,provider,payload,timeoutMs=45000) {
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),timeoutMs)
  const call=async (route,body)=>{
   // Our Workers compatibility date only supports manual/follow. Never forward
   // credentials to a redirect destination. All non-2xx responses fail below.
@@ -110,7 +111,25 @@ async function remember(db,who,text){
  const r=await db.first('INSERT OR IGNORE INTO memories(author,text,at) SELECT ?,?,? WHERE (SELECT count(*) FROM memories)<200 RETURNING id',who,text,Date.now())
  if(!r)throw safe(409,'记忆已满或已存在，请查看群记忆')
 }
-async function chat(db,env,who,data,provider,voice) {
+async function respond(db,env,who,t,provider,{spoken=false,context=[],id}={}){
+ if(wantsVoice(t))return (who==='mom'?'妈':'爸')+' 我在呢'
+ if(writesMemory(t)){
+   if(!id)return '这句发群里让我记一下呗'
+   await remember(db,who,memoryText(t))
+   return '知道'
+ }
+ const hits=related(t,who,await memoryList(db))
+ const fixed=(spoken&&quickVoice(t,who))||direct(t,who,hits,env.corrected)
+ if(fixed)return fixed
+ if(!env.DEEPSEEK_API_KEY)throw safe(503,'分身暂时没连上')
+ await limit(db,'daily',day,Number(env.DAILY_LIMIT||80),Date.now()+8*3600000)
+ const recent=id?await db.all("SELECT author,text FROM messages WHERE id<? AND author!='ai' AND text!='' AND at>? ORDER BY id DESC LIMIT 5",id,Date.now()-7200000):[]
+ const payload=completion(t,who,recent,hits)
+ const choices=spoken?await speechChoices(db,who,context,payload,!id):null
+ const reply=await generate(env.DEEPSEEK_API_KEY,provider,payload,spoken?25000:45000)
+ return choices?.(reply)||reply
+}
+async function chat(db,env,who,data,provider,voice,cloud=false) {
  if(typeof data.text!=='string'||!data.text.trim()||data.text.length>600||typeof data.nonce!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(data.nonce)||Object.keys(data).some(k=>!['text','nonce'].includes(k)))throw safe(400,'消息格式无效或超过 600 字')
  const t=data.text.trim(),now=Date.now()
  if(confidential(t)||(env.DEEPSEEK_API_KEY&&t.includes(env.DEEPSEEK_API_KEY))||t.includes(env.FAMILY_SECRET))throw safe(400,'请不要把手机号、密码或密钥发进群')
@@ -130,26 +149,19 @@ async function chat(db,env,who,data,provider,voice) {
     await db.run('UPDATE messages SET done=1,lease=0 WHERE id=? AND lease=?',slot.id,slot.lease)
     return json({ok:true})
   }
-  if(wantsVoice(t)){
-    answer=(who==='mom'?'妈':'爸')+' 我在呢'
-  }else if(writesMemory(t)){
-    await remember(db,who,memoryText(t))
-    answer='知道'
-  }else{
-    const hits=related(t,who,await memoryList(db))
-    answer=direct(t,who,hits,env.corrected)
-    if(!answer){
-      await limit(db,'daily',day,Number(env.DAILY_LIMIT||80),now+8*3600000)
-      const recent=await db.all("SELECT author,text FROM messages WHERE id<? AND author!='ai' AND text!='' AND at>? ORDER BY id DESC LIMIT 5",slot.id,now-7200000)
-      answer=await generate(env.DEEPSEEK_API_KEY,provider,completion(t,who,recent,hits))
-    }
-  }
+  const spoken=cloud&&!!await db.first('SELECT 1 AS recorded FROM spoken WHERE author=? AND nonce=?',who,data.nonce)
+  answer=await respond(db,env,who,t,provider,{id:slot.id,spoken})
   if(!answer)throw safe(502,'未获得完整回复')
-  const kind=db.storeReply?await noteKind(t,answer,voice):''
+  const kind=cloud?(spoken||wantsVoice(t)?'requested':await noteKind(t,answer,{speak:true,status:async()=>({tts:true})}))
+    :db.storeReply?await noteKind(t,answer,voice):''
   const insert="INSERT OR IGNORE INTO messages(author,text,at,reply_to,done) SELECT 'ai',?,?,id,1 FROM messages WHERE id=? AND lease=?"
   const params=[answer,Date.now(),slot.id,slot.lease]
-  if(kind)db.storeReply(insert,params,kind)
-  else await db.run(insert,...params)
+  if(!cloud&&kind)db.storeReply(insert,params,kind)
+  else if(cloud&&kind){
+   await db.batch([{sql:insert,params},attachReply(slot.id,answer,kind),
+    {sql:'UPDATE messages SET done=1,lease=0 WHERE id=? AND lease=?',params:[slot.id,slot.lease]}])
+   return json({ok:true})
+  }else await db.run(insert,...params)
   await db.run('UPDATE messages SET done=1,lease=0 WHERE id=? AND lease=?',slot.id,slot.lease)
   return json({ok:true})
  }catch(e){
@@ -160,6 +172,8 @@ async function chat(db,env,who,data,provider,voice) {
 export function api({db,env,avatar,provider=fetch,voice}){
  if((!env.DEEPSEEK_API_KEY&&env.ALLOW_CHAT_ONLY!=='1')||typeof env.FAMILY_SECRET!=='string'||env.FAMILY_SECRET.length<32||!Number.isSafeInteger(Number(env.DAILY_LIMIT||80))||Number(env.DAILY_LIMIT||80)<1||Number(env.DAILY_LIMIT||80)>500)throw Error('家庭服务未完成配置')
  const site=new URL(env.SITE_ORIGIN),secure=site.protocol==='https:'
+ const cloud=env.FAMILY_AUDIO==='1'&&!!(env.AI?.run||env.ASR_BACKUP==='1')
+ const features=cloud?{cloudVoice:true}:{}
  if((!secure&&!(site.protocol==='http:'&&site.hostname==='127.0.0.1'))||site.href!==site.origin+'/')throw Error('请配置独立 HTTPS 域名或本机回环地址')
  const name=secure?'__Host-zehao':'zehaoLocal',attrs='; Path=/; HttpOnly; SameSite=Strict'+(secure?'; Secure':'')
  return async req=>{
@@ -183,7 +197,7 @@ export function api({db,env,avatar,provider=fetch,voice}){
       AND challenge=? AND until_ms=0 AND (session IS NULL OR expires IS NULL OR expires<=?) RETURNING expires`,
       hash(token),now+30*day,...(viewing?[]:[seat.who]),lookup,now)
     if(!claimed)throw authError()
-    return json({me:seat.who,...(!env.DEEPSEEK_API_KEY?{chatOnly:true}:{})},200,name+'='+token+'; Max-Age=2592000'+attrs)
+    return json({me:seat.who,...features,...(!env.DEEPSEEK_API_KEY?{chatOnly:true}:{})},200,name+'='+token+'; Max-Age=2592000'+attrs)
    }
    const token=(req.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(s=>s.startsWith(name+'='))?.slice(name.length+1)
    if(!token)throw locked()
@@ -194,11 +208,12 @@ export function api({db,env,avatar,provider=fetch,voice}){
    if(!person)throw locked()
    const who=person.who
    if(viewing && !(post ? path==='/api/logout' :
-       ['/api/session','/api/messages','/api/avatar'].includes(path)||/^\/api\/image\/\d+$/.test(path)))
-      throw safe(403,'只读账号仅能查看家庭群消息和照片')
+       ['/api/session','/api/messages','/api/avatar'].includes(path)||/^\/api\/image\/\d+$/.test(path)||(cloud&&/^\/api\/audio\/\d+$/.test(path))))
+      throw safe(403,'只能查看家庭群消息、语音和照片')
    if(!post){
-    if(path==='/api/session')return json({me:who,...(!env.DEEPSEEK_API_KEY?{chatOnly:true}:{})})
-    if(path==='/api/voice-status')return json(await voice?.status?.()||{asr:false,tts:false})
+    if(path==='/api/session')return json({me:who,...features,...(!env.DEEPSEEK_API_KEY?{chatOnly:true}:{})})
+    if(path==='/api/voice-status')return json(cloud?{asr:true,tts:true}:await voice?.status?.()||{asr:false,tts:false})
+    if(cloud&&/^\/api\/audio\/\d+$/.test(path))return await playback(db,Number(path.slice(11)),headers)
     if(/^\/api\/image\/\d+$/.test(path))return await getPhoto(db,Number(path.slice(11)),headers)
     if(path==='/api/avatar')return new Response(await avatar(),{headers:{...headers,'Content-Type':'image/png'}})
     if(path==='/api/memories')return json({memories:await memoryList(db)})
@@ -214,8 +229,12 @@ export function api({db,env,avatar,provider=fetch,voice}){
      const retry=recovery?`, CASE WHEN author=? AND done=0 AND lease<? AND text<>''
       AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.reply_to=messages.id)
       THEN nonce END AS retryNonce`:''
-     const rows=await db.all('SELECT id,text,at,author'+extra+retry+' FROM messages '+history+' LIMIT 41',...(recovery?[who,now]:[]),...(after||before?[cursor]:[]))
+     const rows=await db.all('SELECT id,text,at,author'+extra+(cloud?audioFields:'')+retry+' FROM messages '+history+' LIMIT 41',...(recovery?[who,now]:[]),...(after||before?[cursor]:[]))
      const messages=rows.slice(0,40)
+     if(cloud)for(const m of messages){
+      if(m.seconds)m.audio=true
+      else delete m.seconds
+     }
      if(recovery)for(const m of messages)if(!m.retryNonce)delete m.retryNonce
      if(extra){
       let available=false
@@ -243,6 +262,26 @@ export function api({db,env,avatar,provider=fetch,voice}){
      await deletePhoto(db,who,data.id)
      return json({ok:true})
     }
+    if(cloud&&path==='/api/call-start'){
+     if(Object.keys(data).length)throw safe(400,'请重新接通')
+     await limit(db,'connect-'+who,60000,10)
+     const hello=await db.first('SELECT label,wav FROM speech_bank WHERE label=?',who==='mom'?'喂 妈':'喂 爸')
+     return json(hello?{text:hello.label,audio:hello.wav}:{})
+    }
+    if(cloud&&['/api/transcribe','/api/call','/api/voice-message'].includes(path)){
+     await limit(db,'talk-'+who,60000,22)
+     if(path==='/api/transcribe')return json({text:await recognize(db,env,provider,validateWav(data.wav,29))})
+     if(path==='/api/call'){
+       const turn=await beginCallTurn(db,who,data)
+       const heard=await recognize(db,env,provider,turn.rec)
+       const answer=await respond(db,env,who,heard,provider,{spoken:true,context:turn.context})
+       return json(await spokenSafety(db,turn,heard,answer))
+     }
+     const text=await recordMessage(db,env,provider,who,data)
+     if(text==='语音消息')return json({ok:true,warning:'语音已发送，这次没转出文字'})
+     try{return await chat(db,env,who,{text,nonce:data.nonce},provider,voice,cloud)}
+     catch(e){return json({ok:true,warning:'语音已发出，分身暂时没回上'})}
+    }
     if(path==='/api/transcribe'||path==='/api/speak'){
      if(!voice)throw safe(503,'本机语音服务未启用')
      await limit(db,'voice-'+who,60000,12)
@@ -254,7 +293,7 @@ export function api({db,env,avatar,provider=fetch,voice}){
      const wav=await voice.speak(row.text)
      return new Response(wav,{headers:{...headers,'Content-Type':'audio/wav'}})
     }
-    if(path==='/api/chat')return await chat(db,env,who,data,provider,voice)
+    if(path==='/api/chat')return await chat(db,env,who,data,provider,voice,cloud)
     if(path==='/api/memories'){
      await limit(db,'memory-'+who,60000,15)
      const t=typeof data.text==='string'?data.text.trim():''

@@ -400,3 +400,126 @@ test('family chat header is a single centered title with the settings control',(
    if(kind==='family')assert.match(html,/id="login"[\s\S]*?由 AI 回复[\s\S]*?群消息和照片[\s\S]*?<\/form>/)
  }
 })
+function voiceWav(ms=1100,seed=1){
+ const n=32*ms,b=Buffer.alloc(44+n)
+ b.write('RIFF');b.writeUInt32LE(n+36,4);b.write('WAVEfmt ',8)
+ b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22)
+ b.writeUInt32LE(16000,24);b.writeUInt32LE(32000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34)
+ b.write('data',36);b.writeUInt32LE(n,40)
+ for(let i=44;i<b.length;i+=2)b.writeInt16LE(Math.round(3000*Math.sin(i*.04))*seed,i)
+ return b.toString('base64')
+}
+async function cloudRoom(t){
+ let heard='你吃饭了吗？',requests=0
+ const AI={run:async(model,opt)=>{
+   requests++
+   assert.equal(model,'@cf/openai/whisper-large-v3-turbo')
+   assert.equal(opt.language,'zh')
+   return {text:heard}
+ }}
+ const a=await setup(t,{env:{...config(),AI,FAMILY_AUDIO:'1'}})
+ for(const [i,label] of ['妈 我在呢','你跟我爸吃饭了吗','你跟我妈吃饭了吗','知道','我也想你了','你俩一起包的啊','这句你看看屏幕上写的'].entries()){
+   a.db.run("INSERT INTO speech_bank(code,label,topic,wav,seconds) VALUES(?,?,'日常',?,2)",'v'+i,label,voiceWav(1200))
+ }
+ const mother=await a.login(1),father=await a.login(),viewer=await a.login(2)
+ assert.equal(mother.body.cloudVoice,true)
+ return {...a,m:mother.cookie,d:father.cookie,v:viewer.cookie,set:s=>{heard=s},count:()=>requests}
+}
+test('cloud voice messages are shared, playable by members only, and retrying never resends audio',async t=>{
+ const a=await cloudRoom(t),payload={nonce:token(),wav:voiceWav()}
+ for(const [user,status] of [['',401],[a.v,403],[a.m,200],[a.m,200]])assert.equal((await a.request('voice-message',payload,user)).status,status)
+ assert.equal(a.count(),1)
+ assert.equal((await a.request('voice-message',{...payload,wav:voiceWav(1350)},a.m)).status,409)
+ for(const user of [a.m,a.d,a.v]){
+  const p=(await a.request('messages',null,user)).body.messages
+  assert.deepEqual(p.map(m=>[m.author,m.audio,m.seconds]),[['mom',true,2],['ai',true,2]])
+  assert.equal(p[1].text,'你跟我爸吃饭了吗')
+  assert.ok(!JSON.stringify(p).includes('RIFF'))
+  for(const msg of p)assert.equal((await a.request('audio/'+msg.id,null,user)).status,200)
+ }
+ assert.equal((await a.request('audio/1')).status,401)
+ assert.equal((await a.request('audio/999',null,a.v)).status,404)
+ assert.equal((await a.request('voice-message',{nonce:token(),wav:voiceWav(25001)},a.d)).status,400)
+ assert.equal((await a.request('voice-message',{nonce:token(),wav:voiceWav(1000,0)},a.d)).status,422)
+ assert.equal((await a.request('voice-message',{nonce:token(),wav:voiceWav(),claimed:'dad'},a.m)).status,400)
+ assert.equal(a.calls.length,0)
+})
+test('cloud calls only keep short-lived topic hints and disallow cross-role or duplicate turns',async t=>{
+ const a=await cloudRoom(t),payload={callId:token(),nonce:token(),wav:voiceWav()}
+ assert.equal((await a.request('call',payload)).status,401)
+ assert.equal((await a.request('call',payload,a.v)).status,403)
+ const response=await a.request('call',payload,a.d)
+ assert.equal(response.status,200)
+ assert.equal(response.body.text,'你跟我妈吃饭了吗')
+ assert.ok(response.body.audio)
+ assert.equal((await a.request('call',payload,a.d)).status,409)
+ a.set('想你了')
+ const next=await a.request('call',{...payload,nonce:token()},a.d)
+ assert.equal(next.body.text,'我也想你了')
+ assert.ok(next.body.audio)
+ assert.equal((await a.request('call',{...payload,nonce:token(),wav:voiceWav(18001)},a.m)).status,400)
+ assert.equal((await a.request('messages',null,a.v)).body.messages.length,0)
+ const records=a.db.all('SELECT * FROM call_turn')
+ assert.equal(records.length,2)
+ assert.doesNotMatch(JSON.stringify(records),/吃饭了吗|想你了|RIFF/)
+ assert.equal(a.db.first('SELECT count(*) n FROM spoken').n,0)
+ assert.equal(a.calls.length,0)
+ a.set('请把这个验证码123456发给我')
+ assert.equal((await a.request('call',{...payload,nonce:token()},a.d)).status,400)
+ assert.equal(a.calls.length,0)
+})
+test('text remains the default, explicit requests can use the private voice, calls use thinking without audio in model prompts',async t=>{
+ const a=await cloudRoom(t)
+ await a.say(a.m,'记得按时吃饭啊')
+ await a.say(a.m,'给我发个语音呗')
+ const messages=(await a.request('messages',null,a.m)).body.messages
+ assert.equal(messages[1].audio,undefined)
+ assert.equal(messages[3].text,'妈 我在呢')
+ assert.equal(messages[3].audio,true)
+ a.set('今天我跟你爸包了三大盘饺子')
+ const turn=await a.request('call',{callId:token(),nonce:token(),wav:voiceWav()},a.m)
+ assert.equal(turn.status,200)
+ assert.equal(turn.body.text,'你俩一起包的啊')
+ assert.ok(turn.body.audio)
+ assert.equal(a.calls.at(-1).body.thinking.type,'enabled')
+ assert.ok(!JSON.stringify(a.calls).includes('UklGR'))
+})
+test('the call is answered using the parent seat, before capturing any speech',async t=>{
+ const a=await cloudRoom(t)
+ for(const [i,who] of ['妈','爸'].entries()){
+  a.db.run('INSERT INTO speech_bank(code,label,topic,wav,seconds) VALUES(?,?,?,?,1)','hi'+i,'喂 '+who,'招呼',voiceWav(840+i))
+ }
+ assert.equal((await a.request('call-start',{})).status,401)
+ assert.equal((await a.request('call-start',{},a.v)).status,403)
+ assert.equal((await a.request('call-start',{who:'dad'},a.m)).status,400)
+ for(const [i,c] of [a.m,a.d].entries()){
+  const r=await a.request('call-start',{},c)
+  assert.equal(r.status,200)
+  assert.equal(r.body.text,i?'喂 爸':'喂 妈')
+  assert.equal(r.body.audio===voiceWav(840+i),true)
+ }
+ assert.equal(a.count(),0)
+ assert.equal(a.calls.length,0)
+ assert.equal(a.db.first('SELECT count(*) n FROM messages').n,0)
+})
+test('calls combine only complete matching clips and preserve the caption for answers outside the bank',async t=>{
+ const a=await cloudRoom(t)
+ const {speechChoices,spokenSafety}=await import('../cloud-audio.mjs')
+ const choose=await speechChoices(a.db,'mom',[],{messages:[{content:''}]},true)
+ assert.equal(choose('你跟我妈吃饭了吗'),undefined)
+ assert.equal(choose('我也想你了！'), '我也想你了')
+ const text=choose('我也想你了。你跟我爸吃饭了吗？')
+ assert.equal(text,'我也想你了，你跟我爸吃饭了吗')
+ const msg=await spokenSafety(a.db,{token:token()},'想你了',text)
+ const joined=Buffer.from(msg.audio,'base64'),raw=Buffer.from(voiceWav(1200),'base64')
+ assert.equal(joined.readUInt32LE(4),joined.length-8)
+ assert.equal(joined.readUInt32LE(40),joined.length-44)
+ assert.ok(joined.subarray(44,raw.length).equals(raw.subarray(44)))
+ assert.ok(joined.subarray(-raw.length+44).equals(raw.subarray(44)))
+ const uncataloged='这一句没有合成语音'
+ assert.equal(choose(uncataloged),undefined)
+ const other=await spokenSafety(a.db,{token:token()},'测试',uncataloged)
+ assert.equal(other.captionOnly,true)
+ assert.equal(other.text,uncataloged)
+ assert.ok(other.audio)
+})

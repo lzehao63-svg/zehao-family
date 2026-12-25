@@ -6,6 +6,7 @@
   "assets": {"directory":"./dist","binding":"ASSETS","run_worker_first":true},
   "observability": {"enabled":false},
   "preview_urls": false,
-  "vars": {"SITE_ORIGIN": "https://zehao-family-room.YOUR-SUBDOMAIN.workers.dev","DAILY_LIMIT":"80"},
+  "ai": {"binding":"AI"},
+  "vars": {"FAMILY_AUDIO":"0","ASR_BACKUP":"0","SITE_ORIGIN": "https://zehao-family-room.YOUR-SUBDOMAIN.workers.dev","DAILY_LIMIT":"80"},
   "d1_databases": [{"binding":"DB","database_name":"zehao-family-room","database_id":"YOUR-D1-ID"}]
 }

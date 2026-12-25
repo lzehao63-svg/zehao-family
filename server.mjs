@@ -31,7 +31,7 @@ export function database(file) {
   close:()=>raw.close()
  }
 }
-const assets={'/':'family/index.html','/index.html':'family/index.html','/voice.js':'family/voice.js','/app.js':'family/app.js','/style.css':'family/style.css',
+const assets={'/':'family/index.html','/index.html':'family/index.html','/voice.js':'family/voice.js','/live.js':'family/live.js','/app.js':'family/app.js','/style.css':'family/style.css',
  '/media/icons.svg':'docs/media/icons.svg','/media/home.webp':'docs/media/home.webp','/favicon.ico':'docs/media/icon.png'}
 const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',svg:'image/svg+xml',webp:'image/webp',png:'image/png'}
 export function makeServer(env,db,provider=fetch,voice){

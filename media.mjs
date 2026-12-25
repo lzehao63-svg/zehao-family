@@ -2,7 +2,7 @@ import {Buffer} from 'node:buffer'
 
 const prefix='data:image/jpeg;base64,'
 const MAX_BYTES=500*1024
-export const bodyLimit=path=>path==='/api/image'?690000:path==='/api/transcribe'?1300000:8192
+export const bodyLimit=path=>path==='/api/image'?690000:['/api/transcribe','/api/voice-message','/api/call'].includes(path)?1300000:8192
 const refuse=(status,publicMessage)=>{throw Object.assign(new Error(publicMessage),{status,publicMessage})}
 const invalid=()=>refuse(400,'图片格式不支持，请重新选择照片')
 function jpeg(raw){
