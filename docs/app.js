@@ -374,7 +374,7 @@ function voiceBubble(content,id,text){
       if(playing===current)stopReading()
     }catch(e){
       if(playing!==current)return
-      if(e.status===401)return lock('配对已失效，请使用新配对码重新进入。')
+      if(e.status===401)return lock('登录已过期，请重新输入手机号。')
       playing=null
       state('error')
       expand(true)
@@ -726,11 +726,11 @@ function confirmLogout(){
     try{await api('logout',{});if(demo)location.reload();else lock()}
     catch(e){error.textContent='操作未完成。'+e.message;logout.disabled=false}
   },'LogOut','primary danger')
-  open(demo?'重置演示？':'退出本设备？',element('p','',demo?'本页的消息和照片会清空。':readOnly()?'退出后，这台设备将停止查看群消息。爸妈的登录和聊天记录不受影响。':'退出后草稿会清空。下次需要新的配对码才能进入。群聊记录和家庭记忆会保留。'),error,logout,button('取消',settings,null,'cancel'))
+  open(demo?'重置演示？':'退出本设备？',element('p','',demo?'本页的消息和照片会清空。':readOnly()?'退出后，这台设备将停止查看群消息。爸妈的登录和聊天记录不受影响。':'退出后可用手机号在其他设备登录。草稿会清空，群聊记录和家庭记忆会保留。'),error,logout,button('取消',settings,null,'cancel'))
 }
 function lock(){stopReading();if(recording)stopMic(); clearTimeout(pollTimer)}
 function enter({me}){
-  if(!['dad','mom','viewer'].includes(me)) throw new Error('配对信息无效，请重新进入')
+  if(!['dad','mom','viewer'].includes(me)) throw new Error('登录信息无效，请重新进入')
   stopReading()
   session=me
   $('chatOnly').hidden=true

@@ -4,19 +4,41 @@ import {createHash,createHmac,randomBytes} from 'node:crypto'
 import {completion,finishReply,direct,related,confidential,memorySafe,memoryText,writesMemory} from './persona.mjs'
 const safe=(status,message)=>Object.assign(new Error(message),{status,publicMessage:message})
 const day=86400000, hash=s=>createHash('sha256').update(s).digest('hex')
-const authError=()=>safe(401,'号码或配对码不匹配，或配对码已失效')
-const locked=()=>safe(401,'请重新配对')
-const ME = new Set(['dad','mom'])
-export function proof(secret,phone,code){
-  return createHmac('sha256',secret).update(phone+'|'+code).digest('hex')
+const authError=()=>safe(401,'暂时无法登录。请检查手机号，或先在原设备退出。')
+const locked=()=>safe(401,'请重新登录')
+const seats=['dad','mom','viewer']
+const phoneFormat=/^1[3-9]\d{9}$/
+function identity(secret,phone) {
+ return createHmac('sha256',secret).update('family:phone:v1:'+phone).digest('hex')
 }
-export async function pair(db,secret,who,phone,code,until) {
- if(!ME.has(who)||!/^1[3-9]\d{9}$/.test(phone)||!/^\d{12}$/.test(code))throw Error('配对配置无效')
- await db.run('INSERT INTO members(who,challenge,until_ms) VALUES(?,?,?) ON CONFLICT(who) DO UPDATE SET challenge=excluded.challenge,until_ms=excluded.until_ms,session=NULL,expires=NULL',who,proof(secret,phone,code),until)
+
+// Reuse the existing slots. A zero deadline distinguishes a phone lookup
+// from a legacy one-use challenge. No phone number is written to the database.
+export function phoneRecords(secret,phones){
+ if(typeof secret!=='string'||secret.length<32||seats.some(who=>typeof phones?.[who]!=='string'||!phoneFormat.test(phones[who]))||new Set(seats.map(w=>phones[w])).size!==3)throw Error('请登记三个不同的家庭手机号')
+ return seats.map(who=>({who,lookup:identity(secret,phones[who])}))
 }
-export async function pairViewer(db,secret,code,until){
- if(!/^\d{12}$/.test(code))throw Error('查看码格式无效')
- await db.run('INSERT INTO family_viewer(slot,challenge,until_ms) VALUES(1,?,?) ON CONFLICT(slot) DO UPDATE SET challenge=excluded.challenge,until_ms=excluded.until_ms,session=NULL,expires=NULL',proof(secret,'viewer',code),until)
+export function registrationStatements(secret,phones){
+ return phoneRecords(secret,phones).map(({who,lookup})=>{
+   const [table,column,id]=who==='viewer'?['family_viewer','slot',1]:['members','who',who]
+   const changed='until_ms=0 AND challenge IS NOT NULL AND challenge<>excluded.challenge'
+   return {sql:`INSERT INTO ${table}(${column},challenge,until_ms) VALUES(?,?,0)
+    ON CONFLICT(${column}) DO UPDATE SET
+    session=CASE WHEN ${changed} THEN NULL ELSE session END,
+    expires=CASE WHEN ${changed} THEN NULL ELSE expires END,
+    challenge=excluded.challenge,until_ms=0
+    WHERE challenge IS NOT excluded.challenge OR until_ms<>0`,params:[id,lookup]}
+ })
+}
+export async function registerPhones(db,secret,phones){
+ const statements=registrationStatements(secret,phones)
+ if(db.batch)return db.batch(statements)
+ for(const {sql,params} of statements)await db.run(sql,...params)
+}
+export async function releaseDevice(db,who){
+ if(!seats.includes(who))throw Error('请选择家庭成员')
+ if(who==='viewer')return db.run('UPDATE family_viewer SET session=NULL,expires=NULL WHERE slot=1')
+ return db.run('UPDATE members SET session=NULL,expires=NULL WHERE who=?',who)
 }
 export const headers={
  'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
@@ -78,7 +100,7 @@ async function remember(db,who,text){
 async function chat(db,env,who,data,provider,voice) {
  if(typeof data.text!=='string'||!data.text.trim()||data.text.length>600||typeof data.nonce!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(data.nonce)||Object.keys(data).some(k=>!['text','nonce'].includes(k)))throw safe(400,'消息格式无效或超过 600 字')
  const t=data.text.trim(),now=Date.now()
- if(confidential(t)||(env.DEEPSEEK_API_KEY&&t.includes(env.DEEPSEEK_API_KEY))||t.includes(env.FAMILY_SECRET))throw safe(400,'请不要把号码、配对码或密钥发进群')
+ if(confidential(t)||(env.DEEPSEEK_API_KEY&&t.includes(env.DEEPSEEK_API_KEY))||t.includes(env.FAMILY_SECRET))throw safe(400,'请不要把手机号、密码或密钥发进群')
  if(writesMemory(t)&&(!memoryText(t)||memoryText(t).length>120||!memorySafe(memoryText(t))))throw safe(400,'请只记普通家事，最多 120 字，不要包含隐私或密码')
  const existing=await db.first('SELECT id,text,done FROM messages WHERE author=? AND nonce=?',who,data.nonce)
  if(existing && existing.text!==t)throw safe(409,'这条消息已变更，请重新发送')
@@ -132,25 +154,23 @@ export function api({db,env,avatar,provider=fetch,voice}){
    const url=new URL(req.url),path=url.pathname,now=Date.now(),post=req.method==='POST'
    if(url.origin!==site.origin || (post&&req.headers.get('origin')!==site.origin) || req.headers.get('sec-fetch-site')==='cross-site')throw safe(403,'请从家庭网址打开')
    if(!post&&req.method!=='GET')throw safe(405,'请求方法不支持')
-   if(path==='/api/viewer-login' && post){
-    const data=await read(req)
-    await limit(db,'viewer-login',300000,8)
-    const {code}=data
-    const bad=()=>safe(401,'查看码不匹配或已失效，请在本机重新生成')
-    if(Object.keys(data).length!==1||typeof code!=='string'||!/^\d{12}$/.test(code))throw bad()
-    const token='v.'+randomBytes(32).toString('base64url')
-    const row=await db.first('UPDATE family_viewer SET challenge=NULL,until_ms=0,session=?,expires=? WHERE slot=1 AND challenge=? AND until_ms>? RETURNING slot',hash(token),now+30*day,proof(env.FAMILY_SECRET,'viewer',code),now)
-    if(!row)throw bad()
-    return json({me:'viewer',...(!env.DEEPSEEK_API_KEY?{chatOnly:true}:{})},200,name+'='+token+'; Max-Age=2592000'+attrs)
-   }
    if(path==='/api/login' && post){
-    const {phone,code}=await read(req)
-    await limit(db,'login',300000,15)
-    if(typeof phone!=='string'||typeof code!=='string'||!/^1[3-9]\d{9}$/.test(phone)||!/^\d{12}$/.test(code))throw authError()
-    const token=randomBytes(32).toString('base64url')
-    const m=await db.first('UPDATE members SET challenge=NULL,until_ms=0,session=?,expires=? WHERE challenge=? AND until_ms>? RETURNING who',hash(token),now+30*day,proof(env.FAMILY_SECRET,phone,code),now)
-    if(!m) throw authError()
-    return json({me:m.who,...(!env.DEEPSEEK_API_KEY?{chatOnly:true}:{})},200,name+'='+token+'; Max-Age=2592000'+attrs)
+    const data=await read(req)
+    await limit(db,'phone-login',300000,15)
+    if(Object.keys(data).length!==1||typeof data.phone!=='string'||!phoneFormat.test(data.phone))throw authError()
+    const lookup=identity(env.FAMILY_SECRET,data.phone)
+    const seat=await db.first("SELECT who FROM members WHERE challenge=? AND until_ms=0 UNION ALL SELECT 'viewer' AS who FROM family_viewer WHERE slot=1 AND challenge=? AND until_ms=0",lookup,lookup)
+    if(!seat||!seats.includes(seat.who))throw authError()
+    const viewing=seat.who==='viewer'
+    const token=(viewing?'v.':'')+randomBytes(32).toString('base64url')
+    // The claim is atomic: an existing, live session is never displaced.
+    const target=viewing?'family_viewer':'members'
+    const slot=viewing?'slot=1':'who=?'
+    const claimed=await db.first(`UPDATE ${target} SET session=?,expires=? WHERE ${slot}
+      AND challenge=? AND until_ms=0 AND (session IS NULL OR expires IS NULL OR expires<=?) RETURNING expires`,
+      hash(token),now+30*day,...(viewing?[]:[seat.who]),lookup,now)
+    if(!claimed)throw authError()
+    return json({me:seat.who,...(!env.DEEPSEEK_API_KEY?{chatOnly:true}:{})},200,name+'='+token+'; Max-Age=2592000'+attrs)
    }
    const token=(req.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(s=>s.startsWith(name+'='))?.slice(name.length+1)
    if(!token)throw locked()

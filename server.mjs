@@ -5,8 +5,7 @@ import {readFileSync,mkdirSync,chmodSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {dirname,resolve} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
-import {randomInt} from 'node:crypto'
-import {api,headers,pair} from './group.mjs'
+import {api,headers,registerPhones,releaseDevice} from './group.mjs'
 
 const root=fileURLToPath(new URL('./',import.meta.url))
 export function database(file) {
@@ -18,17 +17,19 @@ export function database(file) {
  raw.exec(readFileSync(new URL('schema.sql',import.meta.url),'utf8'))
  raw.exec("CREATE TABLE IF NOT EXISTS voice_notes(message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE); CREATE INDEX IF NOT EXISTS recent_ai ON messages(id DESC) WHERE author='ai';")
  return {
+  batch:statements=>{
+   raw.exec('BEGIN IMMEDIATE')
+   try{
+    for(const {sql,params} of statements)raw.prepare(sql).run(...params)
+    raw.exec('COMMIT')
+   }catch(e){raw.exec('ROLLBACK');throw e}
+  },
   storeReply:(q,params,kind)=>storeReply(raw,q,params,kind),
   first:(q,...args)=>raw.prepare(q).get(...args),
   all:(q,...args)=>raw.prepare(q).all(...args),
   run:(q,...args)=>raw.prepare(q).run(...args),
   close:()=>raw.close()
  }
-}
-export async function issue(db,secret,who,phone) {
- const pin=String(randomInt(0,1e12)).padStart(12,'0')
- await pair(db,secret,who,phone,pin,Date.now()+86400000)
- return pin
 }
 const assets={'/':'family/index.html','/index.html':'family/index.html','/voice.js':'family/voice.js','/app.js':'family/app.js','/style.css':'family/style.css',
  '/media/icons.svg':'docs/media/icons.svg','/media/home.webp':'docs/media/home.webp','/favicon.ico':'docs/media/icon.png'}
@@ -67,18 +68,19 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
  const port=Number(process.env.PORT||8787)
  const env={...process.env,SITE_ORIGIN:process.env.SITE_ORIGIN||'http://127.0.0.1:'+port}
  const db=database(env.FAMILY_DB)
- if(process.argv[2]==='pair'){
-  if(!process.stdin.isTTY||!process.stdout.isTTY||!env.FAMILY_SECRET||env.FAMILY_SECRET.length<32)throw Error('请在服务端终端配置')
+ if(process.argv[2]==='register'){
+  if(!process.stdin.isTTY||!process.stdout.isTTY)throw Error('请在服务端终端操作')
   const {createInterface}=await import('node:readline/promises')
   const cli=createInterface({input:process.stdin,output:process.stdout})
   try{
-   const who=await cli.question('重置哪个成员？输入 dad 或 mom，其他输入取消 ')
-   if(who==='dad'||who==='mom'){
-    const phone=(await cli.question('家人手机号 ')).trim()
-    console.log('新配对码，有效期 24 小时',await issue(db,env.FAMILY_SECRET,who,phone))
-   }
+   const phones={}
+   for(const [who,label] of Object.entries({dad:'爸爸',mom:'妈妈',viewer:'本人'}))phones[who]=(await cli.question(label+'的手机号 ')).trim()
+   await registerPhones(db,env.FAMILY_SECRET,phones)
+   console.log('已登记三位家人。')
   }finally{cli.close();db.close()}
- }else {
+ }else if(process.argv[2]==='release'){
+  try{await releaseDevice(db,process.argv[3])}finally{db.close()}
+ }else if(!process.argv[2]){
   makeServer(env,db).listen(port,'127.0.0.1',()=>console.log('家庭群服务已启动'))
- }
+ }else{db.close();throw Error('未知命令')}
 }

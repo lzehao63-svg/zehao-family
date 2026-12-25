@@ -5,9 +5,10 @@ import {mkdtempSync,rmSync,readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {database,makeServer} from '../server.mjs'
-import {api,pair} from '../group.mjs'
+import {api,registerPhones,releaseDevice} from '../group.mjs'
 import {demoReply,guard} from '../docs/replies.mjs'
 const phone=i=>'1390000000'+i,code=i=>'10000000000'+i
+const family={dad:phone(0),mom:phone(1),viewer:phone(2)}
 const token=()=>randomBytes(24).toString('hex'),origin='https://family.example.invalid'
 const config=()=>({SITE_ORIGIN:origin,FAMILY_SECRET:token(),DEEPSEEK_API_KEY:token()})
 const balance=()=>Response.json({is_available:true,balance_infos:[{total_balance:'1.00'}]})
@@ -19,20 +20,20 @@ async function setup(t,{file=':memory:',env=config(),provider,voice,init=true}={
   calls.push({url,body:opt.body?JSON.parse(opt.body):null})
   return provider?provider(url,opt):url.endsWith('/balance')?balance():answer()
  }})
- if(init)for(const [i,who] of ['dad','mom'].entries())await pair(db,env.FAMILY_SECRET,who,phone(i),code(i),Date.now()+60000)
+ if(init)await registerPhones(db,env.FAMILY_SECRET,family)
  const request=async(path,data,cookie='',site=origin)=>{
   const res=await serve(new Request(origin+'/api/'+path,{method:data?'POST':'GET',headers:{'Content-Type':'application/json',Origin:site,Cookie:cookie},body:data?JSON.stringify(data):undefined}))
   return {status:res.status,body:res.headers.get('Content-Type')?.includes('json')?await res.json():null,
     token:res.headers.get('Set-Cookie'),cookie:res.headers.get('Set-Cookie')?.split(';')[0]}
  }
- const login=(i=0)=>request('login',{phone:phone(i),code:code(i)})
+ const login=(i=0)=>request('login',{phone:phone(i)})
  const say=(cookie,text,nonce=token(),more={})=>request('chat',{text,nonce,...more},cookie)
  let closed=false
  function close(){if(!closed)db.close();closed=true}
  t.after(close)
  return {db,env,login,request,say,close,calls}
 }
-test('two allowlisted identities, one-time pairing, cookie flags and revocation',async t=>{
+test('phone-only login, one browser per member, cookie flags and revocation',async t=>{
  const a=await setup(t)
  for(const page of ['session','messages','memories','avatar'])assert.equal((await a.request(page)).status,401)
  assert.equal((await a.request('login',{phone:phone(0),code:code(1)})).status,401)
@@ -43,17 +44,45 @@ test('two allowlisted identities, one-time pairing, cookie flags and revocation'
  assert.match(d.token,/^__Host-zehao=.*; Max-Age=2592000; Path=\/; HttpOnly; SameSite=Strict; Secure$/)
  assert.equal((await a.login()).status,401)
  assert.equal((await a.request('avatar',null,d.cookie)).status,200)
- await pair(a.db,a.env.FAMILY_SECRET,'dad',phone(0),code(2),Date.now()+1000)
+ await releaseDevice(a.db,'dad')
  assert.equal((await a.request('session',null,d.cookie)).status,401)
  assert.equal((await a.request('session',null,m.cookie)).status,200)
  await a.request('logout',{},m.cookie)
  assert.equal((await a.request('messages',null,m.cookie)).status,401)
 })
-test('expires a code before use; login limit',async t=>{
+test('only the three configured numbers work, no role or stale code accepted',async t=>{
  const a=await setup(t)
- await pair(a.db,a.env.FAMILY_SECRET,'dad',phone(0),code(0),Date.now()-1)
- for(let i=0;i<15;i++)assert.equal((await a.login()).status,401)
+ for(const data of [{phone:phone(3)},{phone:phone(0),who:'mom'},{phone:phone(1),role:'viewer'},{phone:phone(1),code:code(1)},{phone:Number(phone(1))},{phone:'bad'},{}])
+  assert.equal((await a.request('login',data)).status,401)
+ assert.equal((await a.request('viewer-login',{code:code(0)})).status,401)
+ const attempts=await Promise.all([a.login(0),a.login(0)])
+ assert.deepEqual(attempts.map(x=>x.status).sort(),[200,401])
+ const saved=await a.request('session',null,attempts.find(x=>x.status===200).cookie)
+ assert.deepEqual(saved.body,{me:'dad'})
+ assert.deepEqual(attempts.find(x=>x.status===401).body,(await a.login(3)).body)
+})
+test('login limits apply even to numbers outside the list',async t=>{
+ const a=await setup(t)
+ for(let i=0;i<15;i++)assert.equal((await a.login(3)).status,401)
  assert.equal((await a.login()).status,429)
+})
+test('migration keeps live sessions, number changes invalidate only that seat',async t=>{
+ const a=await setup(t)
+ const d=await a.login(),m=await a.login(1),v=await a.login(2)
+ a.db.run('UPDATE members SET challenge=NULL,until_ms=0')
+ a.db.run('UPDATE family_viewer SET challenge=NULL,until_ms=0')
+ await registerPhones(a.db,a.env.FAMILY_SECRET,family)
+ for(const who of [d,m,v])assert.equal((await a.request('session',null,who.cookie)).status,200)
+ await assert.rejects(registerPhones(a.db,a.env.FAMILY_SECRET,{...family,mom:phone(0)}))
+ await registerPhones(a.db,a.env.FAMILY_SECRET,{...family,mom:phone(5)})
+ assert.equal((await a.request('session',null,m.cookie)).status,401)
+ assert.equal((await a.login(1)).status,401)
+ assert.equal((await a.login(5)).body.me,'mom')
+ for(const who of [d,v])assert.equal((await a.request('session',null,who.cookie)).status,200)
+ a.db.run('UPDATE members SET expires=0 WHERE who=?','dad')
+ assert.equal((await a.login(0)).body.me,'dad')
+ const rows=a.db.all('SELECT challenge FROM members UNION ALL SELECT challenge FROM family_viewer')
+ assert.ok(rows.length===3&&rows.every(r=>/^[0-9a-f]{64}$/.test(r.challenge)))
 })
 test('shared history, long memory and device survive a full SQLite reopen, deleting suppresses recall',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'zehao-test-'))
@@ -257,15 +286,8 @@ test('text-only and sensitive messages stay out of the voice path',async t=>{
 })
 
 test('owner has one independent read-only seat, not a third sender',async t=>{
- const {pairViewer}=await import('../group.mjs')
- const a=await setup(t),viewer=code(8)
- const issue=until=>pairViewer(a.db,a.env.FAMILY_SECRET,viewer,until)
- const login=()=>a.request('viewer-login',{code:viewer})
- await issue(Date.now()-1)
- assert.equal((await login()).status,401)
- await issue(Date.now()+60000)
- assert.equal((await a.request('viewer-login',{code:code(0)})).status,401)
- assert.equal((await a.request('viewer-login',{code:viewer,who:'viewer'})).status,401)
+ const a=await setup(t)
+ const login=()=>a.login(2)
  const d=await a.login(),m=await a.login(1)
  const v=await login()
  assert.equal(v.body.me,'viewer')
@@ -280,7 +302,7 @@ test('owner has one independent read-only seat, not a third sender',async t=>{
  }
  assert.equal((await a.request('memories',null,v.cookie)).status,403)
  assert.equal((await a.request('messages',null,v.cookie.replace('=v.','='))).status,401)
- await issue(Date.now()+60000)
+ await releaseDevice(a.db,'viewer')
  assert.equal((await a.request('session',null,v.cookie)).status,401)
  const next=await login()
  assert.equal((await a.request('logout',{},next.cookie)).status,200)

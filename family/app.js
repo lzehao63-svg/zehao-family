@@ -236,7 +236,7 @@ async function api(path,data){
     const result=await response.json().catch(()=>null)
     if(controller.signal.aborted) throw new Error()
     if(!response.ok){
-      if(response.status===401 && session) lock('配对已失效，请使用新配对码重新进入。')
+      if(response.status===401 && session) lock('登录已过期，请重新输入手机号。')
       throw Object.assign(new Error(result?.error || '暂时无法完成，请稍后重试'),{status:response.status})
     }
     if(!result) throw new Error()
@@ -395,7 +395,7 @@ function voiceBubble(content,id,text){
       if(playing===current)stopReading()
     }catch(e){
       if(playing!==current)return
-      if(e.status===401)return lock('配对已失效，请使用新配对码重新进入。')
+      if(e.status===401)return lock('登录已过期，请重新输入手机号。')
       playing=null
       state('error')
       expand(true)
@@ -747,17 +747,7 @@ function confirmLogout(){
     try{await api('logout',{});if(demo)location.reload();else lock()}
     catch(e){error.textContent='操作未完成。'+e.message;logout.disabled=false}
   },'LogOut','primary danger')
-  open(demo?'重置演示？':'退出本设备？',element('p','',demo?'本页的消息和照片会清空。':readOnly()?'退出后，这台设备将停止查看群消息。爸妈的登录和聊天记录不受影响。':'退出后草稿会清空。下次需要新的配对码才能进入。群聊记录和家庭记忆会保留。'),error,logout,button('取消',settings,null,'cancel'))
-}
-const ownerEntry=new URLSearchParams(location.search).get('view')==='son'
-if(ownerEntry){
-  $('title').textContent='查看家庭群'
-  $('login').querySelector('.hint').textContent='仅供择好本人查看群消息和照片，不能发言。'
-  $('login').querySelector('[for=phone]').hidden=true
-  $('phone').disabled=$('phone').hidden=true
-  $('login').querySelector('[for=code]').textContent='本人查看码'
-  $('codeTip').textContent='输入 Mac 邀请页里“我”的配对码。请勿转发。'
-  $('login').querySelector('.privacy').hidden=true
+  open(demo?'重置演示？':'退出本设备？',element('p','',demo?'本页的消息和照片会清空。':readOnly()?'退出后，这台设备将停止查看群消息。爸妈的登录和聊天记录不受影响。':'退出后可用手机号在其他设备登录。草稿会清空，群聊记录和家庭记忆会保留。'),error,logout,button('取消',settings,null,'cancel'))
 }
 function lock(msg=''){
   session=false
@@ -783,17 +773,19 @@ function lock(msg=''){
   $('loading').hidden=false
   $('room').hidden=true
   document.body.classList.remove('talking')
-  input.value=$('phone').value=$('code').value=''
+  input.value=$('phone').value=''
   notice()
   $('gate').hidden=false
   $('checking').hidden=$('recheck').hidden=true
+  $('phone').readOnly=false
+  $('phone').removeAttribute('aria-invalid')
   $('loginError').textContent=msg
   $('login').hidden=false
   $('enter').disabled=false
-  $('enter').textContent=ownerEntry?'查看群聊':'进入家庭群'
+  $('enter').textContent='进入家庭群'
 }
 function enter({me}){
-  if(!['dad','mom','viewer'].includes(me)) throw new Error('配对信息无效，请重新进入')
+  if(!['dad','mom','viewer'].includes(me)) throw new Error('登录信息无效，请重新进入')
   stopReading()
   session=me
   $('chatOnly').hidden=true
@@ -810,7 +802,7 @@ function enter({me}){
     speech=result
     if(speakingMode && !recording)mode(true)
   }).catch(()=>{})
-  $('phone').value=$('code').value=''
+  $('phone').value=''
   $('gate').hidden=true
   $('room').hidden=false
   document.body.classList.add('talking')
@@ -823,7 +815,7 @@ async function check(){
   const token=generation
   $('recheck').hidden=$('login').hidden=true
   $('checking').hidden=false
-  $('checking').textContent='正在检查本机配对…'
+  $('checking').textContent='正在检查登录状态…'
   try{
     const result=await api('session')
     if(token===generation) enter(result)
@@ -835,25 +827,32 @@ async function check(){
   }
 }
 $('recheck').onclick=check
+$('phone').oninput=()=>{
+  $('loginError').textContent=''
+  $('phone').removeAttribute('aria-invalid')
+}
 $('login').onsubmit=async e=>{
   e.preventDefault()
-  const submit=$('enter'), token=generation, error=$('loginError')
-  if(submit.disabled) return
-  const phone=$('phone').value,code=$('code').value
-  if(!ownerEntry&&!/^\d{11}$/.test(phone)){error.textContent='请输入 11 位数字手机号';$('phone').focus();return}
-  if(!/^\d{12}$/.test(code)){error.textContent='请输入 12 位数字配对码';$('code').focus();return}
-  submit.disabled=true
-  submit.textContent='正在配对…'
+  const field=$('phone'),submit=$('enter'),token=generation,error=$('loginError')
+  if(submit.disabled)return
+  const phone=field.value.normalize('NFKC').replace(/[\s()\-]/g,'').replace(/^(?:\+86|0086)/,'')
+  if(!/^1[3-9]\d{9}$/.test(phone)){
+    error.textContent='请输入正确的 11 位手机号'
+    field.setAttribute('aria-invalid','true')
+    field.focus()
+    return
+  }
+  submit.disabled=field.readOnly=true
+  submit.textContent='正在登录…'
   error.textContent=''
   try{
-    const result=ownerEntry?await api('viewer-login',{code}):await api('login',{phone,code})
-    if(token===generation) await change(()=>{if(token===generation) enter(result)})
+    const result=await api('login',{phone})
+    if(token===generation)await change(()=>{if(token===generation)enter(result)})
   }catch(e){
     if(token===generation){
       error.textContent=e.message
-      $('code').value=''
-      submit.disabled=false
-      submit.textContent=ownerEntry?'查看群聊':'进入家庭群'
+      submit.disabled=field.readOnly=false
+      submit.textContent='进入家庭群'
     }
   }
 }

@@ -19,13 +19,11 @@
       <div class="logo"><i data-icon="MessagesSquare"></i></div>
       <h1 id="title">我们一家</h1>
       <p id="checking" role="status">正在连接…</p>
-      <form id="login" autocomplete="off" novalidate hidden>
+      <form id="login" autocomplete="on" novalidate hidden>
         <p class="hint">群里的“儿子”是 AI 分身。择好本人也能查看群消息和照片。</p>
         <label for="phone">手机号</label>
-        <input type="tel" id="phone" inputmode="numeric" required maxlength="11" autocomplete="off" placeholder="输入 11 位手机号" enterkeyhint="next">
-        <label for="code">配对码</label>
-        <input type="password" id="code" required inputmode="numeric" maxlength="12" placeholder="输入 12 位数字" autocomplete="off" aria-describedby="codeTip" enterkeyhint="go">
-        <p id="codeTip">配对码由家人单独告诉你，不用等短信</p>
+        <input type="tel" id="phone" name="phone" inputmode="numeric" required maxlength="32" autocomplete="tel" placeholder="输入自己的 11 位手机号" enterkeyhint="go" aria-describedby="loginHint loginError">
+        <p id="loginHint">每人可登录一台设备，换设备前请先退出。</p>
         <p class="error" id="loginError" role="alert"></p>
         <button class="primary" id="enter" type="submit">进入家庭群</button>
         <p class="privacy"><i data-icon="LockKeyhole"></i>消息、照片和家庭记忆保存在服务器上。DeepSeek 只接收当条文字、近期话题类别和相关记忆。重要安排请与本人确认。</p>

@@ -98,6 +98,8 @@ input:focus,#panel textarea:focus{outline:none;border-bottom-color:var(--green)}
 #panel textarea{resize:vertical;min-height:76px}
 .card button{margin-top:30px}
 .card .hint{max-width:17em;margin-inline:auto;text-wrap:balance;color:#545454}
+#loginHint{font-size:14px}
+#phone[aria-invalid=true]{border-color:#c4322b}
 .card .privacy{margin-top:24px;line-height:1.65;font-size:14px}
 .privacy svg{width:15px;height:15px;vertical-align:-2px;margin-right:4px}
 #room header{
