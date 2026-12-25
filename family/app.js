@@ -259,15 +259,56 @@ function viewer(src,title,controls=[]){
   open(title,img,...controls)
   sheet.classList.add('viewer')
 }
+// Only the signed-in family page can request these images. Reuse one
+// transient object URL per person for the room, history, settings and calls.
+let showPortraits=false
+const portraitUrls=new Map()
+function clearPortraits(){
+  showPortraits=false
+  for(const entry of portraitUrls.values())if(entry.url)URL.revokeObjectURL(entry.url)
+  portraitUrls.clear()
+}
+function familyImage(img,author){
+  if(!showPortraits){
+    if(author==='ai')img.src='./api/avatar'
+    return
+  }
+  let entry=portraitUrls.get(author)
+  if(!entry){
+    const controller=new AbortController(),token=generation
+    const timeout=setTimeout(()=>controller.abort(),15000)
+    requests.add(controller)
+    entry={}
+    portraitUrls.set(author,entry)
+    entry.ready=fetch('./api/avatar?who='+author,{credentials:'same-origin',cache:'no-store',mode:'same-origin',redirect:'error',signal:controller.signal})
+      .then(async response=>{
+        if(response.status===401&&token===generation&&session)lock('登录已过期，请重新输入手机号。')
+        if(!response.ok||response.headers.get('Content-Type')!=='image/jpeg')throw Error()
+        const data=await response.blob()
+        if(controller.signal.aborted||!session||generation!==token||portraitUrls.get(author)!==entry)throw Error()
+        entry.url=URL.createObjectURL(data)
+        return entry.url
+      }).catch(()=>{if(portraitUrls.get(author)===entry)portraitUrls.delete(author)})
+      .finally(()=>{clearTimeout(timeout);requests.delete(controller)})
+  }
+  const show=url=>{if(url&&portraitUrls.get(author)===entry)img.src=url;else img.remove()}
+  if(entry.url)show(entry.url)
+  else entry.ready.then(show)
+}
 function avatar(author){
-  const el=element(author==='ai'?'button':'div','avatar '+author,avatarInitial[author])
-  if(author==='ai'){
+  const photo=showPortraits||author==='ai'
+  const el=element(photo?'button':'div','avatar '+author,avatarInitial[author])
+  if(photo){
     const img=element('img')
-    img.src=demo?demo.avatar:'./api/avatar'
     img.alt=''
     img.onerror=()=>img.remove()
-    el.setAttribute('aria-label','查看儿子头像')
-    el.onclick=()=>viewer(img.src,'儿子')
+    img.onload=()=>img.classList.add('ready')
+    if(demo)img.src=demo.avatar
+    else familyImage(img,author)
+    const title=displayName(author)
+    el.type='button'
+    el.setAttribute('aria-label','查看'+title+'头像')
+    el.onclick=()=>{if(img.src&&img.naturalWidth)viewer(img.src,title);else notice('头像加载中，请稍后再试')}
     el.append(img)
   }else el.setAttribute('aria-hidden','true')
   return el
@@ -561,7 +602,7 @@ function createCloudTools(audio){
     const img=element('img')
     img.alt=''
     img.onerror=()=>img.remove()
-    img.src='./api/avatar'
+    familyImage(img,'ai')
     $('callPortrait').replaceChildren('儿',img)
     view('ready')
     prompt.textContent='和儿子的 AI 分身通话，不留通话录音。由 Cloudflare 或 DeepSeek 转写。'+(window.familyTone?.enabled?'首次使用新语音约下载 48 MB。':'')
@@ -1068,6 +1109,7 @@ function confirmLogout(){
 }
 function lock(msg=''){
   session=false
+  clearPortraits()
   generation++
   requests.forEach(controller=>controller.abort())
   clearTimeout(pollTimer)
@@ -1104,10 +1146,11 @@ function lock(msg=''){
   $('enter').disabled=false
   $('enter').textContent='进入家庭群'
 }
-function enter({me,cloudVoice:enabled,dynamicVoice}){
+function enter({me,cloudVoice:enabled,dynamicVoice,memberAvatars}){
   if(!['dad','mom','viewer'].includes(me)) throw new Error('登录信息无效，请重新进入')
   stopReading()
   session=me
+  showPortraits=memberAvatars===true
   cloudVoice=!!tools&&enabled===true
   window.familyTone?.configure(cloudVoice&&dynamicVoice===true)
   tools?.configure(cloudVoice)

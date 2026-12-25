@@ -63,3 +63,9 @@ CREATE TABLE IF NOT EXISTS reply_render(
  seconds INTEGER NOT NULL CHECK(seconds BETWEEN 1 AND 14)
 );
 CREATE INDEX IF NOT EXISTS render_space ON reply_render(bytes);
+
+-- Only preconfigured avatar thumbnails. No link to the family's chat or models.
+CREATE TABLE IF NOT EXISTS family_portraits (
+ person TEXT PRIMARY KEY CHECK(person IN ('ai','mom','dad')),
+ sealed TEXT NOT NULL CHECK(length(sealed) BETWEEN 80 AND 180000)
+);

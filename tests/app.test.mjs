@@ -604,3 +604,38 @@ test('regional pronunciation applies to speech only and leaves quantities intact
  assert.equal(pronunciation('买一块豆腐'),'买一块豆腐。')
  assert.equal(pronunciation('一块儿走吧'),'一块儿走吧。')
 })
+test('family avatars are bound to the correct role, available only after login and never stored in chat',async t=>{
+ const {openPortrait,sealPortrait}=await import('../portraits.mjs')
+ const env={...config(),FAMILY_PORTRAITS:'1'},db=database(':memory:')
+ t.after(()=>db.close())
+ const serve=api({env,db})
+ await registerPhones(db,env.FAMILY_SECRET,family)
+ const go=(path,cookie='',data=null)=>serve(new Request(origin+'/api/'+path,{method:data?'POST':'GET',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined}))
+ const images={}
+ for(const [i,role] of ['ai','mom','dad'].entries()){
+  const jpg=Buffer.concat([Buffer.from([255,216]),Buffer.alloc(96,53+i),Buffer.from([255,217])])
+  const sealed=await sealPortrait(env.FAMILY_SECRET,role,jpg)
+  assert(!sealed.includes(jpg.toString('base64').slice(0,28)))
+  await assert.rejects(openPortrait(env.FAMILY_SECRET,role==='ai'?'dad':'ai',sealed))
+  db.run('INSERT INTO family_portraits(person,sealed) VALUES(?,?)',role,sealed)
+  images[role]=jpg
+  assert.equal((await go('avatar?who='+role)).status,401)
+ }
+ for(const phone of Object.values(family)){
+  const res=await go('login','',{phone})
+  const cookie=res.headers.get('Set-Cookie').split(';')[0]
+  assert.equal((await res.json()).memberAvatars,true)
+  for(const role of ['ai','mom','dad','']){
+   const pic=await go('avatar'+(role?'?who='+role:''),cookie)
+   assert.equal(pic.status,200)
+   assert.equal(pic.headers.get('Content-Type'),'image/jpeg')
+   assert.equal(pic.headers.get('Cache-Control'),'private, no-store')
+   assert(Buffer.from(await pic.arrayBuffer()).equals(images[role||'ai']))
+  }
+  assert.equal((await go('avatar?who=viewer',cookie)).status,404)
+  assert.equal((await go('avatar?who=ai&who=dad',cookie)).status,404)
+  assert.equal((await go('avatar?who=../dad.jpg',cookie)).status,404)
+ }
+ assert.equal(db.first('SELECT COUNT(*) n FROM messages').n,0)
+ assert.equal(db.first('SELECT COUNT(*) n FROM photos').n,0)
+})

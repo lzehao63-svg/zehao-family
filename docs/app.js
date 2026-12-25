@@ -237,15 +237,20 @@ function viewer(src,title,controls=[]){
   open(title,img,...controls)
   sheet.classList.add('viewer')
 }
+const showPortraits=false
 function avatar(author){
-  const el=element(author==='ai'?'button':'div','avatar '+author,avatarInitial[author])
-  if(author==='ai'){
+  const photo=showPortraits||author==='ai'
+  const el=element(photo?'button':'div','avatar '+author,avatarInitial[author])
+  if(photo){
     const img=element('img')
-    img.src=demo.avatar
     img.alt=''
     img.onerror=()=>img.remove()
-    el.setAttribute('aria-label','查看儿子头像')
-    el.onclick=()=>viewer(img.src,'儿子')
+    img.onload=()=>img.classList.add('ready')
+    if(demo)img.src=demo.avatar
+    const title=displayName(author)
+    el.type='button'
+    el.setAttribute('aria-label','查看'+title+'头像')
+    el.onclick=()=>{if(img.src&&img.naturalWidth)viewer(img.src,title);else notice('头像加载中，请稍后再试')}
     el.append(img)
   }else el.setAttribute('aria-hidden','true')
   return el

@@ -1,3 +1,4 @@
+import {isPortrait,openPortrait} from './portraits.mjs'
 import {enabled as hasTone,baseFor,reference,renderFields,attachRender,readRender} from './dynamic.mjs'
 import {validateWav,recordMessage,recognize,beginCallTurn,quickVoice,speechChoices,attachReply,spokenSafety,playback,audioFields} from './cloud-audio.mjs'
 import {noteKind,wantsVoice} from './notes.mjs'
@@ -173,12 +174,13 @@ async function chat(db,env,who,data,provider,voice,cloud=false) {
   throw safe(e.publicMessage?e.status:502,'消息已发出，'+(e.publicMessage||'分身暂时没回上'))
  }
 }
-export function api({db,env,avatar,provider=fetch,voice}){
+export function api({db,env,avatar,provider=fetch,voice,localPortrait}){
  if((!env.DEEPSEEK_API_KEY&&env.ALLOW_CHAT_ONLY!=='1')||typeof env.FAMILY_SECRET!=='string'||env.FAMILY_SECRET.length<32||!Number.isSafeInteger(Number(env.DAILY_LIMIT||80))||Number(env.DAILY_LIMIT||80)<1||Number(env.DAILY_LIMIT||80)>500)throw Error('家庭服务未完成配置')
  const site=new URL(env.SITE_ORIGIN),secure=site.protocol==='https:'
  const cloud=env.FAMILY_AUDIO==='1'&&!!(env.AI?.run||env.ASR_BACKUP==='1')
  const tone=cloud&&hasTone(env)
- const features=cloud?{cloudVoice:true,...(tone?{dynamicVoice:true}:{})}:{}
+ const portraits=!!localPortrait||env.FAMILY_PORTRAITS==='1'
+ const features={...(cloud?{cloudVoice:true}:{}),...(tone?{dynamicVoice:true}:{}),...(portraits?{memberAvatars:true}:{})}
  if((!secure&&!(site.protocol==='http:'&&site.hostname==='127.0.0.1'))||site.href!==site.origin+'/')throw Error('请配置独立 HTTPS 域名或本机回环地址')
  const name=secure?'__Host-zehao':'zehaoLocal',attrs='; Path=/; HttpOnly; SameSite=Strict'+(secure?'; Secure':'')
  return async req=>{
@@ -228,7 +230,17 @@ export function api({db,env,avatar,provider=fetch,voice}){
       return render?json(render):await playback(db,id,headers)
     }
     if(/^\/api\/image\/\d+$/.test(path))return await getPhoto(db,Number(path.slice(11)),headers)
-    if(path==='/api/avatar')return new Response(await avatar(),{headers:{...headers,'Content-Type':'image/png'}})
+    if(path==='/api/avatar'){
+      const role=url.searchParams.get('who')??'ai'
+      if(!isPortrait(role)||url.searchParams.size>1)throw safe(404,'头像不存在')
+      if(portraits){
+        const pic=localPortrait?localPortrait(role):await openPortrait(env.FAMILY_SECRET,role,
+          (await db.first('SELECT sealed FROM family_portraits WHERE person=?',role))?.sealed)
+        return new Response(pic,{headers:{...headers,'Content-Type':'image/jpeg'}})
+      }
+      if(role!=='ai')throw safe(404,'还没有设置头像')
+      return new Response(await avatar(),{headers:{...headers,'Content-Type':'image/png'}})
+    }
     if(path==='/api/memories')return json({memories:await memoryList(db)})
     if(path==='/api/messages'){
      const after=url.searchParams.has('after'),before=url.searchParams.has('before')

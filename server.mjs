@@ -1,3 +1,4 @@
+import {checkJpeg} from './portraits.mjs'
 import {storeReply} from './notes.mjs'
 import {bodyLimit} from './media.mjs'
 import {createServer} from 'node:http'
@@ -38,7 +39,8 @@ const mime={mjs:'text/javascript; charset=utf-8',wasm:'application/wasm',bin:'ap
 export function makeServer(env,db,provider=fetch,voice){
  const site=new URL(env.SITE_ORIGIN)
  const avatar=readFileSync(new URL('./docs/media/icon.png',import.meta.url))
- const handler=api({db,env,provider,voice,avatar:()=>avatar})
+ const localPortrait=env.FAMILY_AVATARS?who=>checkJpeg(readFileSync(resolve(env.FAMILY_AVATARS,who+'.jpg'))):undefined
+ const handler=api({db,env,provider,voice,avatar:()=>avatar,localPortrait})
  return createServer({requestTimeout:15000,headersTimeout:10000},async(req,res)=>{
   const fail=status=>{if(!res.headersSent)res.writeHead(status,headers);res.end()}
   try{
