@@ -1,3 +1,4 @@
+import {bodyLimit} from './media.mjs'
 import {createServer} from 'node:http'
 import {readFileSync,mkdirSync,chmodSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
@@ -26,13 +27,13 @@ export async function issue(db,secret,who,phone) {
  await pair(db,secret,who,phone,pin,Date.now()+86400000)
  return pin
 }
-const assets={'/':'family/index.html','/index.html':'family/index.html','/app.js':'family/app.js','/style.css':'family/style.css',
+const assets={'/':'family/index.html','/index.html':'family/index.html','/voice.js':'family/voice.js','/app.js':'family/app.js','/style.css':'family/style.css',
  '/media/icons.svg':'docs/media/icons.svg','/media/home.webp':'docs/media/home.webp','/favicon.ico':'docs/media/icon.png'}
 const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',svg:'image/svg+xml',webp:'image/webp',png:'image/png'}
-export function makeServer(env,db,provider=fetch){
+export function makeServer(env,db,provider=fetch,voice){
  const site=new URL(env.SITE_ORIGIN)
  const avatar=readFileSync(new URL('./docs/media/icon.png',import.meta.url))
- const handler=api({db,env,provider,avatar:()=>avatar})
+ const handler=api({db,env,provider,voice,avatar:()=>avatar})
  return createServer({requestTimeout:15000,headersTimeout:10000},async(req,res)=>{
   const fail=status=>{if(!res.headersSent)res.writeHead(status,headers);res.end()}
   try{
@@ -47,9 +48,10 @@ export function makeServer(env,db,provider=fetch){
     return
    }
    if(!url.pathname.startsWith('/api/'))return fail(404)
+   const cap=bodyLimit(url.pathname)
    let size=0
    const chunks=[]
-   for await(const chunk of req){size+=chunk.length;if(size>8192)return fail(413);chunks.push(chunk)}
+   for await(const chunk of req){size+=chunk.length;if(size>cap)return fail(413);chunks.push(chunk)}
    const result=await handler(new Request(url,{method:req.method,headers:req.headers,
     body:req.method==='POST'?Buffer.concat(chunks):undefined}))
    res.writeHead(result.status,Object.fromEntries(result.headers))

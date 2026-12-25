@@ -16,7 +16,7 @@ function icon(name) {
   const svg = document.createElementNS(ns,'svg')
   const use = document.createElementNS(ns,'use')
   svg.setAttribute('aria-hidden','true')
-  use.setAttribute('href','/media/icons.svg#'+name)
+  use.setAttribute('href','media/icons.svg#'+name)
   svg.append(use)
   return svg
 }
@@ -40,7 +40,7 @@ function change(fn) {
 }
 function open(title,...elements) {
   clearTimeout(closeTimer)
-  sheet.classList.remove('leaving')
+  sheet.classList.remove('leaving','viewer');delete sheet.dataset.image
   $('heading').textContent = title
   panel.replaceChildren(...elements)
   if (!sheet.open) sheet.showModal()
@@ -52,7 +52,7 @@ function close() {
   sheet.classList.add('leaving')
   closeTimer = setTimeout(()=>{
     sheet.close()
-    sheet.classList.remove('leaving')
+    sheet.classList.remove('leaving','viewer');delete sheet.dataset.image
     panel.replaceChildren()
   },reduced.matches?0:165)
 }
@@ -63,6 +63,13 @@ sheet.onclick=e=>{
   const r=sheet.getBoundingClientRect()
   if (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) close()
 }
+const demo=window.ZEHAO_DEMO
+if(demo){
+  $('identity').textContent='择好 AI 分身 · 演示'
+  $('demo').hidden=false
+}
+let speech={}, speakingMode=false, working=false
+const voice=demo?null:window.familyVoice
 function setRead(on) {
   autoRead=on
   $('sound').setAttribute('aria-pressed',String(on))
@@ -72,87 +79,133 @@ function setRead(on) {
 }
 function stopReading(){
   if (!playing) return
-  const {btn}=playing
+  playing.btn?.classList.remove('reading')
   playing=null
-  if (btn) {
-    btn.classList.remove('reading')
-    btn.replaceChildren(icon('Volume2'),'朗读')
-  }
+  voice?.stop()
   synth?.cancel()
 }
-function read(text,btn) {
+function read(btn,system=false) {
   const same=btn && playing?.btn===btn
   stopReading()
-  if (same) return
+  if (same || !btn || recording) return
+  if(!system && btn.dataset.ai && speech.tts){
+    const play=playing={btn}
+    btn.classList.add('reading')
+    voice.play(Number(btn.dataset.id)).then(()=>{if(playing===play)stopReading()}).catch(()=>{
+      if(playing===play){setRead(false);notice('暂时无法播放分身语音')}
+    })
+    return
+  }
   const voices=synth?.getVoices().filter(v=>v.localService && /^(zh|cmn)/i.test(v.lang)) || []
   if (!voices.length) {
     setRead(false)
-    notice('没找到本机中文语音。可以在系统设置里下载中文朗读声音。',5400)
+    notice('没有可用的本机中文声音，请先在系统设置里下载。',4600)
     return
   }
-  const utt=new SpeechSynthesisUtterance(text)
+  const utt=new SpeechSynthesisUtterance(btn.textContent)
   utt.voice=voices.find(v=>/CN|Hans/i.test(v.lang))||voices[0]
   utt.lang=utt.voice.lang
-  utt.rate=.94
   playing={btn,utt}
-  if (btn) {btn.classList.add('reading');btn.replaceChildren(icon('Square'),'停止')}
+  btn.classList.add('reading')
   utt.onend=()=>{if (playing?.utt===utt) stopReading()}
-  utt.onerror=()=>{if (playing?.utt===utt) {setRead(false);notice('朗读没有成功，可以检查设备的语音设置。')}}
+  utt.onerror=()=>{if (playing?.utt===utt) {setRead(false);notice('请检查设备的语音设置')}}
   synth.speak(utt)
 }
 synth?.getVoices()
 $('sound').onclick=()=>{
-  setRead(!autoRead)
-  if (!autoRead) return notice('已关闭自动朗读')
-  const last=Array.from(chat.querySelectorAll('.row:not(.me) .bubble')).pop()
-  read(last?.textContent || '已开启自动朗读',last?.nextElementSibling)
-  if (autoRead) notice('已开启自动朗读，使用本机声音')
+  if(recording)return notice('请先结束语音输入')
+  if(autoRead || playing){setRead(false);return notice('朗读已关闭')}
+  const mode=speech.tts?'分身语音':'本机系统声音'
+  open('自动朗读',element('p','',speech.tts?'用合成的分身语音播放择好的新回复。':'分身语音未启用，可以用设备自带的中文声音朗读择好的新回复。'),
+   button('开启'+mode,()=>{
+     close()
+     setRead(true)
+     notice('已开启'+mode)
+     read(Array.from(chat.querySelectorAll('[data-ai]')).pop())
+   },'Volume2','primary'),button('取消',close,null,'cancel'))
 }
-
+function mode(on){
+  speakingMode=on
+  if(on && speech.asr && voice)notice('录音会发到家用 Mac 转文字，核对后手动发送。每次最多 28 秒。',0)
+  else if(!on && !recording && $('notice').textContent.startsWith('录音会发到'))notice()
+  $('mic').title=on?'切换到键盘':'切换到语音输入'
+  $('mic').setAttribute('aria-label',$('mic').title)
+  $('mic').replaceChildren(icon(on?'Keyboard':'AudioLines'))
+  input.hidden=on
+  $('record').hidden=!on
+  $('record').textContent='点一下 说话'
+  updateInput()
+}
 function stopMic(){
   const rec=recording
   recording=null
-  rec?.abort()
-  $('mic').classList.remove('listening')
-  $('mic').setAttribute('aria-label','语音输入')
-  $('mic').replaceChildren(icon('Mic'))
-  updateInput()
+  if(rec===voice && voice)voice.cancel()
+  else rec?.abort()
+  working=false
+  mode(false)
+  notice()
 }
-async function listen() {
-  if (recording) {recording.stop();return}
-  stopReading()
-  const Recognition=window.SpeechRecognition || window.webkitSpeechRecognition
-  function explain() {
-    if(!session || sheet.open) return
-    open('用语音输入',element('p','','这里没有可用的离线普通话识别。点下面的按钮，再点手机键盘上的麦克风，说完核对一下再发送。'),
-      element('p','','键盘听写由手机系统处理。'),button('打开键盘',()=>{sheet.close();input.focus()},'Keyboard','primary'))
+function recognized(text){
+  recording=null
+  working=false
+  input.value=(input.value+text).slice(0,600)
+  mode(false)
+  notice(text?'核对一下，再点发送':'没有听清，再试一次吧')
+}
+function voiceHint(){
+  mode(false)
+  if(!session || sheet.open)return
+  open('用语音输入',element('p','','当前没有可用的语音识别服务。可以用手机键盘上的麦克风，说完核对一下再发送。键盘听写由手机系统处理。'),
+    button('打开键盘',()=>{sheet.close();input.focus()},'Keyboard','primary'))
+}
+async function listen(){
+  if(working || current || !session)return
+  if(recording){
+    if(recording!==voice)return recording.stop()
+    working=true
+    $('record').textContent='正在转成文字…'
+    try{
+      const text=await voice.finish()
+      if(recording===voice)recognized(text)
+    }catch{if(recording===voice){stopMic();notice('识别失败，请检查麦克风或使用键盘输入')}}
+    return
   }
-  if (!Recognition || !('processLocally' in Recognition.prototype) || !Recognition.available) return explain()
-  try {
-    const ok=await Recognition.available({langs:['zh-CN'],processLocally:true})
-    if (ok!=='available') return explain()
-    if (!session || current || sheet.open || recording || input.value.trim()) return
-    const rec=new Recognition()
-    recording=rec
-    rec.lang='zh-CN'
-    rec.processLocally=true
-    rec.interimResults=true
-    rec.onresult=e=>{
-      if (recording!==rec) return
-      input.value=Array.from(e.results,r=>r[0].transcript).join('').slice(0,600)
+  stopReading()
+  try{
+    if(speech.asr && voice){
+      working=true
+      recording=voice
+      $('record').textContent='正在打开麦克风…'
       updateInput()
+      await voice.start()
+      if(recording!==voice)return voice.cancel()
+      working=false
+    }else{
+      const Recognition=window.SpeechRecognition || window.webkitSpeechRecognition
+      if(!Recognition?.available || !('processLocally' in Recognition.prototype))return voiceHint()
+      if(await Recognition.available({langs:['zh-CN'],processLocally:true})!=='available')return voiceHint()
+      if(!session||!speakingMode||sheet.open||recording)return
+      const rec=recording=new Recognition()
+      rec.lang='zh-CN'
+      rec.processLocally=true
+      rec.interimResults=true
+      let text=''
+      rec.onresult=e=>{text=Array.from(e.results,r=>r[0].transcript).join('')}
+      rec.onend=()=>{if(recording===rec)recognized(text)}
+      rec.onerror=()=>{if(recording===rec){stopMic();notice('没有听清或麦克风未授权，可以直接打字。')}}
+      rec.start()
     }
-    rec.onend=()=>{if(recording===rec){stopMic();notice(input.value?'核对一下，再点发送':'没有听清，再试一次吧')}}
-    rec.onerror=()=>{if(recording===rec){stopMic();notice('没有听清或麦克风未授权，可以直接打字。')}}
-    rec.start()
-    $('mic').classList.add('listening')
-    $('mic').setAttribute('aria-label','结束语音输入')
-    $('mic').replaceChildren(icon('Square'))
+    $('record').textContent='正在听，点一下结束'
     updateInput()
-    notice('正在听，说完点一下停止',0)
-  } catch {stopMic();explain()}
+  }catch{stopMic();voiceHint()}
 }
-$('mic').onclick=listen
+$('mic').onclick=()=>{
+  if(recording||speakingMode){stopMic();input.focus();return}
+  tray(false)
+  mode(true)
+}
+$('record').onclick=listen
+window.addEventListener('voice-limit',()=>{if(voice && recording===voice && !working)listen()})
 
 const names = {dad:'爸爸',mom:'妈妈',ai:'择好'}
 const requests=new Set()
@@ -184,11 +237,12 @@ window.visualViewport?.addEventListener('scroll',resize)
 resize()
 
 async function api(path,data){
+  if(demo)return demo.api(path,data)
   const controller=new AbortController()
   requests.add(controller)
-  const timeout=setTimeout(()=>controller.abort(),path==='chat'?62000:13000)
+  const timeout=setTimeout(()=>controller.abort(),(path==='chat'||path==='image')?62000:13000)
   try{
-    const response=await fetch('/api/'+path,{method:data?'POST':'GET',credentials:'same-origin',
+    const response=await fetch('./api/'+path,{method:data?'POST':'GET',credentials:'same-origin',
       mode:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal,
       headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined})
     const result=await response.json().catch(()=>null)
@@ -205,16 +259,26 @@ async function api(path,data){
   }finally{clearTimeout(timeout);requests.delete(controller)}
 }
 
+function viewer(src,title,controls=[]){
+  const img=element('img','fullImage')
+  img.alt=title
+  img.onerror=()=>{img.replaceWith(element('p','','图片暂时无法查看'))}
+  img.src=src
+  img.onclick=close
+  open(title,img,...controls)
+  sheet.classList.add('viewer')
+}
 function avatar(author){
-  const el=element('div','avatar '+author,names[author][0])
-  el.setAttribute('aria-hidden','true')
+  const el=element(author==='ai'?'button':'div','avatar '+author,names[author][0])
   if(author==='ai'){
     const img=element('img')
-    img.src='/api/avatar'
+    img.src=demo?demo.avatar:'./api/avatar'
     img.alt=''
     img.onerror=()=>img.remove()
+    el.setAttribute('aria-label','查看择好头像')
+    el.onclick=()=>viewer(img.src,'择好 AI 分身')
     el.append(img)
-  }
+  }else el.setAttribute('aria-hidden','true')
   return el
 }
 function timestamp(at){
@@ -223,20 +287,86 @@ function timestamp(at){
   if(d.toDateString()===today.toDateString()) return time
   return d.toLocaleDateString('zh-CN',{year:d.getFullYear()===today.getFullYear()?undefined:'numeric',month:'numeric',day:'numeric'})+' '+time
 }
-function message({id,text,author,at},animate){
+function markTimes(){
+  let prev=0
+  for(const row of chat.children){
+    const at=Number(row.dataset.at)
+    row.firstChild.hidden=!!prev && at-prev<300000
+    prev=at
+  }
+}
+function actionFor(btn){
+  if(recording)return
+  if(playing?.btn===btn){stopReading();return}
+  if(btn.dataset.ai && speech.tts){read(btn);return}
+  const actions=[]
+  if(navigator.clipboard)actions.push(button('复制',async()=>{
+    try{await navigator.clipboard.writeText(btn.textContent);notice('已复制')}
+    catch{notice('复制失败，请检查浏览器权限')}
+    close()
+  },'Copy','choice'))
+  actions.push(button('用系统声音朗读',()=>{close();read(btn,true)},'Volume2','choice'))
+  open('消息',...actions)
+}
+function removed(id){
+  const row=chat.querySelector('[data-id="'+Number(id)+'"] .photo')
+  if(!row)return
+  row.replaceWith(element('p','deleted','图片已删除'))
+  if(sheet.open && sheet.dataset.image===String(id)){close();notice('图片已删除')}
+}
+function viewPhoto(src,id,own){
+  const actions=[]
+  if(own){
+    const remove=button('删除图片',()=>{
+      const error=alertBox(), confirm=button('确认删除',async()=>{
+        confirm.disabled=true
+        try{await api('remove-image',{id});removed(id);if(confirm.isConnected)close()}
+        catch(e){confirm.disabled=false;error.textContent=e.message}
+      },null,'primary danger')
+      open('删除图片？',element('p','','删除后家人也看不到了。'),error,confirm,button('取消',()=>viewPhoto(src,id,own),null,'cancel'))
+      sheet.dataset.image=id
+    },'Trash2','remove')
+    actions.push(remove)
+  }
+  viewer(src,'查看图片',actions)
+  sheet.dataset.image=id
+}
+function message({id,text,author,at,image},animate){
   const own=author===session, row=element('article','row'+(own?' me':'')+(animate?' new':''))
   row.dataset.id=id
-  const content=element('div'), byline=element('div','byline',names[author]+(own?'（我）':''))
-  if(author==='ai') byline.append(element('span','tag','AI 分身'))
+  row.dataset.at=at
+  const content=element('div','content')
   const time=element('time','',timestamp(at))
   time.dateTime=new Date(at).toISOString()
-  byline.append(time)
-  content.append(byline,element('p','bubble',text))
-  if(!own){
-    const reader=button('朗读',()=>read(text,reader),'Volume2','reader')
-    content.append(reader)
+  if(!own)content.append(element('div','byline',names[author]))
+  if(image){
+    const photo=element('button','photo'), img=element('img')
+    img.alt=names[author]+'发的图片'
+    img.decoding='async'
+    img.loading='lazy'
+    img.src=demo?demo.image(id):'./api/image/'+id
+    img.onerror=()=>{photo.textContent='图片不可用'}
+    img.onload=()=>{
+      const follow=bottom()
+      photo.style.aspectRatio=String(Math.max(.55,Math.min(2,img.naturalWidth/img.naturalHeight)))
+      if(follow)scrollDown()
+    }
+    photo.setAttribute('aria-label','放大'+img.alt)
+    photo.append(img)
+    photo.onclick=()=>viewPhoto(img.src,id,own)
+    content.append(photo)
+  }else if(text==='图片已删除') content.append(element('p','deleted',text))
+  else {
+    const bubble=element('button','bubble',text)
+    bubble.dataset.id=id
+    if(author==='ai')bubble.dataset.ai='yes'
+    bubble.title='点按朗读或复制'
+    bubble.onclick=()=>actionFor(bubble)
+    bubble.oncontextmenu=e=>{e.preventDefault();actionFor(bubble)}
+    content.append(bubble)
   }
-  row.append(avatar(author),content)
+  row.setAttribute('aria-label',names[author])
+  row.append(time,avatar(author),content)
   return row
 }
 
@@ -253,6 +383,7 @@ async function loadHistory(){
     const anchor=chat.firstElementChild, before=anchor.getBoundingClientRect().top
     if(list.length){
       chat.prepend(...list.map(m=>message(m,false)))
+      markTimes()
       first=list[0].id
     }
     control.hidden=!hasMore||!list.length
@@ -286,13 +417,15 @@ async function refresh(){
       if(!first) first=items[0].id
       last=items.at(-1).id
       chat.append(...batch)
+      markTimes()
       if(!follow) $('latest').lastElementChild.textContent='有新消息'
       if(synced && autoRead && !document.hidden){
-        const i=items.map(m=>m.author!==session).lastIndexOf(true)
-        if(i!==-1) read(items[i].text,batch[i].querySelector('.reader'))
+        const i=items.map(m=>m.author==='ai').lastIndexOf(true)
+        if(i!==-1) read(batch[i].querySelector('.bubble'))
       }
       if(synced && data.hasMore && items.length>=40) delay=0
     }
+    data.removedImages?.forEach(removed)
     pending=!!data.pending
     $('pending').hidden=!pending
     $('history').hidden=!first
@@ -312,19 +445,92 @@ async function refresh(){
     }
   }
 }
-function updateInput(){
-  const follow=bottom(), content=!!input.value.trim()
+function tray(show){
+  const follow=bottom()
+  $('tray').hidden=!show
+  $('plus').setAttribute('aria-expanded',String(show))
+  if(show){input.blur();mode(false)}
+  if(follow)scrollDown()
+}
+$('plus').onclick=()=>tray($('tray').hidden)
+$('talk').onclick=()=>{tray(false);mode(true)}
+$('notes').onclick=()=>{tray(false);memories()}
+$('photo').onclick=$('pick').onclick=()=>$('library').click()
+$('take').onclick=()=>$('camera').click()
+input.onfocus=main.onpointerdown=()=>{if(!$('tray').hidden)tray(false)}
+async function prepare(file){
+  if(!file||!session || recording || current)return
+  tray(false)
+  if(file.size>30*1024*1024 || !/^image\/(png|jpeg|webp|heic|heif|avif|gif|bmp)$/i.test(file.type))
+    return notice('请选择 30 MB 以内的照片')
+  const token=generation, source=new Image(), url=URL.createObjectURL(file)
+  notice('正在处理照片…',0)
+  try{
+    source.src=url
+    await source.decode()
+    if(!source.naturalWidth||source.naturalHeight*source.naturalWidth>64000000)throw Error()
+    const canvas=document.createElement('canvas')
+    const ratio=Math.min(1,1600/Math.max(source.naturalWidth,source.naturalHeight))
+    let jpeg
+    for(const quality of [.88,.76,.65,.58]){
+      const scale=ratio*(quality<.7?.73:1)
+      canvas.width=Math.max(1,Math.round(source.naturalWidth*scale))
+      canvas.height=Math.max(1,Math.round(source.naturalHeight*scale))
+      const ctx=canvas.getContext('2d',{alpha:false})
+      ctx.fillStyle='white'
+      ctx.fillRect(0,0,canvas.width,canvas.height)
+      ctx.drawImage(source,0,0,canvas.width,canvas.height)
+      jpeg=canvas.toDataURL('image/jpeg',quality)
+      if(jpeg.length<680000)break
+    }
+    if(!jpeg?.startsWith('data:image/jpeg;base64,')||jpeg.length>=680000)throw Error()
+    if(token!==generation||!session)return
+    notice()
+    const preview=element('img','preview')
+    preview.src=jpeg
+    preview.alt='待发送的照片'
+    const confirm=button('发送',()=>{
+      if(current||failed||!synced){close();notice('请先处理上一条消息，再重新选择照片');return}
+      close()
+      send(null,jpeg)
+    },null,'primary')
+    open('发送图片',preview,element('p','',demo?'仅在本页模拟发送，不上传照片。':'压缩后保存在家庭群，家人都能看到。AI 看不到照片。'),confirm,button('取消',close,null,'cancel'))
+  }catch{
+    if(token===generation)notice('这张照片无法处理，请换张照片或截图再试')
+  }finally{URL.revokeObjectURL(url)}
+}
+for(const id of ['library','camera']) $(id).onchange=e=>{
+  const file=e.target.files[0]
+  e.target.value=''
+  prepare(file)
+}
+input.onpaste=e=>{
+  const file=e.clipboardData?.files[0]
+  if(file&&!current&&!recording){e.preventDefault();prepare(file)}
+}
+function fitText(){
+  if(input.hidden)return
   input.style.height='auto'
   input.style.height=input.scrollHeight+'px'
-  input.readOnly=!!recording
-  $('mic').hidden=!!current || (content && !recording)
-  $('mic').disabled=!synced
-  $('send').hidden=!current && (!content || !!recording)
+}
+let fieldWidth
+if(window.ResizeObserver)new ResizeObserver(([entry])=>{
+  const width=entry.contentRect.width
+  if(width && width!==fieldWidth){fieldWidth=width;fitText()}
+}).observe(input)
+function updateInput(){
+  const follow=bottom(), content=!!input.value.trim()
+  $('mic').disabled=!synced || !!current
+  $('send').hidden=speakingMode||!content
   $('send').disabled=!!current || !synced || !content
-  $('send').textContent=current?'发送中':'发送'
+  $('send').textContent=current?'稍候':'发送'
+  $('plus').hidden=!$('send').hidden
+  $('photo').disabled=$('plus').disabled=!!current||!!recording||!synced
+  $('record').classList.toggle('listening',!!recording)
+  fitText()
   if(session && follow) scrollDown()
 }
-$('idea').onclick=()=>{input.value=$('idea').textContent;updateInput();input.focus()}
+
 input.oninput=()=>{
   updateInput()
   if(input.value.length>=600) notice('一条消息最多 600 个字，请分开发送')
@@ -339,10 +545,10 @@ function nonce(){
   return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
 }
 function clearFailure(){failed=null;$('failure').hidden=true;$('reason').textContent=''}
-async function send(retry){
+async function send(retry,image){
   if(!session || !synced || current || recording) return
-  const task=retry || {text:input.value.trim(),nonce:nonce()}
-  if(!task.text) return
+  const task=retry || (image?{image,nonce:nonce()}:{text:input.value.trim(),nonce:nonce()})
+  if(!task.text&&!task.image) return
   if(!retry && failed){
     notice('请先重试上一条，或点关闭后发送新消息')
     return
@@ -350,17 +556,19 @@ async function send(retry){
   current=task
   stopReading()
   clearFailure()
-  if(!retry) input.value=''
+  if(!retry&&!task.image) input.value=''
+  if(speakingMode)mode(false)
+  tray(false)
   updateInput()
   scrollDown()
-  notice('正在发送…',1300)
+  if(task.image)notice('正在发送图片…',1400)
   const tick=setTimeout(refresh,300)
   try{
-    await api('chat',task)
+    await api(task.image?'image':'chat',task)
   }catch(e){
     if(current!==task) return
     failed=task
-    $('reason').textContent=e.message.replace(/[。！]$/,'')+'。重试「'+task.text.slice(0,20)+(task.text.length>20?'…':'')+'」'
+    $('reason').textContent=e.message.replace(/[。！]$/,'')+'。重试「'+(task.image?'图片':task.text.slice(0,20)+(task.text.length>20?'…':''))+'」'
     $('failure').hidden=false
   }finally{
     clearTimeout(tick)
@@ -430,6 +638,7 @@ async function memories(status=''){
   }catch(e){list.replaceChildren(element('p','error',e.message),button('重新读取',()=>memories(),'RotateCcw','cancel'))}
 }
 function settings(){
+  tray(false)
   if(recording){stopMic();notice()}
   const size=button('大字模式',()=>{
     const follow=bottom()
@@ -447,20 +656,26 @@ function settings(){
     size.setAttribute('aria-pressed',String(on))
   }
   setSize()
-  open('聊天设置',size,button('家庭记忆',()=>memories(),'NotebookPen','option'),
-    element('p','','当前身份是'+names[session]+'。服务器保存消息和记忆，仅家庭群共享。要找择好本人，请直接联系他。'),
-    element('p','','DeepSeek 只接收本条消息、近期话题类别和家人主动添加的相关记忆，不接收历史原文。朗读使用本机声音。'),
-    button('退出本设备',confirmLogout,'LogOut','cancel danger'))
+  const members=element('div','members')
+  for(const who of ['dad','mom','ai']){
+    const person=element('div')
+    person.append(avatar(who),element('p','',names[who]+(who===session?'（我）':who==='ai'?' AI 分身':'')))
+    members.append(person)
+  }
+  open('聊天设置',members,size,button('家庭记忆',()=>memories(),'NotebookPen','option'),
+    element('p','',demo?'模拟对话使用预设回复。消息和照片只在本页显示，刷新后重置。':'群消息、照片和记忆由家人共享。仅文字、近期话题类别和相关记忆用于生成回复，照片不发给 AI。重要安排请与本人确认。'),
+    element('p','',speech.tts?'点择好的消息播放合成的分身语音。':'点消息可选择用系统声音朗读。'),
+    button(demo?'重置演示':'退出本设备',confirmLogout,'LogOut','cancel danger'))
 }
 $('more').onclick=settings
 function confirmLogout(){
   const error=alertBox()
-  const logout=button('退出本设备',async()=>{
+  const logout=button(demo?'重置演示':'退出本设备',async()=>{
     logout.disabled=true
-    try{await api('logout',{});lock()}
-    catch(e){error.textContent='未确认退出。'+e.message;logout.disabled=false}
+    try{await api('logout',{});if(demo)location.reload();else lock()}
+    catch(e){error.textContent='操作未完成。'+e.message;logout.disabled=false}
   },'LogOut','primary danger')
-  open('退出本设备？',element('p','','退出后，草稿会清空。下次需要新的配对码才能进入。群聊记录和家庭记忆会保留。'),error,logout,button('取消',settings,null,'cancel'))
+  open(demo?'重置演示？':'退出本设备？',element('p','',demo?'本页的消息和照片会清空。':'退出后草稿会清空。下次需要新的配对码才能进入。群聊记录和家庭记忆会保留。'),error,logout,button('取消',settings,null,'cancel'))
 }
 function lock(msg=''){
   session=false
@@ -472,7 +687,9 @@ function lock(msg=''){
   first=last=0
   current=null
   setRead(false)
+  speech={}
   stopMic()
+  tray(false)
   sheet.close()
   panel.replaceChildren()
   chat.replaceChildren()
@@ -496,6 +713,12 @@ function lock(msg=''){
 function enter({me}){
   if(!['dad','mom'].includes(me)) throw new Error('配对信息无效，请重新进入')
   session=me
+  const token=generation
+  voice?.status().then(result=>{
+    if(token!==generation)return
+    speech=result
+    if(speakingMode && !recording)mode(true)
+  }).catch(()=>{})
   $('phone').value=$('code').value=''
   $('gate').hidden=true
   $('room').hidden=false

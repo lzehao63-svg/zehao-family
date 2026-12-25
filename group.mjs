@@ -1,3 +1,4 @@
+import {bodyLimit,savePhoto,getPhoto,deletePhoto,present} from './media.mjs'
 import {createHash,createHmac,randomBytes} from 'node:crypto'
 import {completion,finishReply,direct,related,confidential,memorySafe,memoryText,writesMemory} from './persona.mjs'
 const safe=(status,message)=>Object.assign(new Error(message),{status,publicMessage:message})
@@ -20,15 +21,16 @@ export const headers={
 }
 const json=(o,status=200,cookie)=>new Response(JSON.stringify(o),{status,headers:{...headers,'Content-Type':'application/json; charset=utf-8',...(cookie?{'Set-Cookie':cookie}:{})}})
 async function read(req) {
+ const cap=bodyLimit(new URL(req.url).pathname)
  if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get('content-type')||''))throw safe(415,'请求格式不正确')
- if(!req.body || Number(req.headers.get('content-length'))>8192)throw safe(413,'消息太长，请分开发')
+ if(!req.body || Number(req.headers.get('content-length'))>cap)throw safe(413,'消息太长，请分开发')
  const stream=req.body.getReader(), decoder=new TextDecoder()
  let size=0,str=''
  while(true){
   const {value,done}=await stream.read()
   if(done)break
   size+=value.length
-  if(size>8192){await stream.cancel();throw safe(413,'消息太长，请分开发')}
+  if(size>cap){await stream.cancel();throw safe(413,'消息太长，请分开发')}
   str+=decoder.decode(value,{stream:true})
  }
  try {
@@ -83,13 +85,13 @@ async function chat(db,env,who,data,provider) {
   let answer=''
   if(writesMemory(t)){
     await remember(db,who,memoryText(t))
-    answer='好 我记住了'
+    answer='知道'
   }else{
     const hits=related(t,who,await memoryList(db))
-    answer=direct(t,who,hits)
+    answer=direct(t,who,hits,env.corrected)
     if(!answer){
       await limit(db,'daily',day,Number(env.DAILY_LIMIT||80),now+8*3600000)
-      const recent=await db.all("SELECT author,text FROM messages WHERE id<? AND author!='ai' AND at>? ORDER BY id DESC LIMIT 5",slot.id,now-7200000)
+      const recent=await db.all("SELECT author,text FROM messages WHERE id<? AND author!='ai' AND text!='' AND at>? ORDER BY id DESC LIMIT 5",slot.id,now-7200000)
       answer=await generate(env.DEEPSEEK_API_KEY,provider,completion(t,who,recent,hits))
     }
   }
@@ -102,7 +104,7 @@ async function chat(db,env,who,data,provider) {
   throw e
  }
 }
-export function api({db,env,avatar,provider=fetch}){
+export function api({db,env,avatar,provider=fetch,voice}){
  if(!env.DEEPSEEK_API_KEY||typeof env.FAMILY_SECRET!=='string'||env.FAMILY_SECRET.length<32||!Number.isSafeInteger(Number(env.DAILY_LIMIT||80))||Number(env.DAILY_LIMIT||80)<1||Number(env.DAILY_LIMIT||80)>500)throw Error('家庭服务未完成配置')
  const site=new URL(env.SITE_ORIGIN),secure=site.protocol==='https:'
  if((!secure&&!(site.protocol==='http:'&&site.hostname==='127.0.0.1'))||site.href!==site.origin+'/')throw Error('请配置独立 HTTPS 域名或本机回环地址')
@@ -128,6 +130,8 @@ export function api({db,env,avatar,provider=fetch}){
    const who=person.who
    if(!post){
     if(path==='/api/session')return json({me:who})
+    if(path==='/api/voice-status')return json(await voice?.status?.()||{asr:false,tts:false})
+    if(/^\/api\/image\/\d+$/.test(path))return await getPhoto(db,Number(path.slice(11)),headers)
     if(path==='/api/avatar')return new Response(await avatar(),{headers:{...headers,'Content-Type':'image/png'}})
     if(path==='/api/memories')return json({memories:await memoryList(db)})
     if(path==='/api/messages'){
@@ -138,13 +142,32 @@ export function api({db,env,avatar,provider=fetch}){
      const rows=await db.all('SELECT id,text,at,author FROM messages '+history+' LIMIT 41',...(after||before?[cursor]:[]))
      const messages=rows.slice(0,40)
      const pending=!!await db.first('SELECT 1 AS active FROM messages WHERE lease>? LIMIT 1',now)
-     return json({messages:after?messages:messages.reverse(),hasMore:rows.length>40,pending})
+     return json({messages:after?messages:messages.reverse(),hasMore:rows.length>40,pending,removedImages:await present(db,messages)})
     }
    }else{
     const data=await read(req)
     if(path==='/api/logout'){
      await db.run('UPDATE members SET session=NULL,expires=NULL WHERE session=?',hash(token))
      return json({ok:true},200,name+'=; Max-Age=0'+attrs)
+    }
+    if(path==='/api/image'){
+     await limit(db,'photo-'+who,60000,12)
+     await savePhoto(db,who,data)
+     return json({ok:true})
+    }
+    if(path==='/api/remove-image'){
+     await deletePhoto(db,who,data.id)
+     return json({ok:true})
+    }
+    if(path==='/api/transcribe'||path==='/api/speak'){
+     if(!voice)throw safe(503,'本机语音服务未启用')
+     await limit(db,'voice-'+who,60000,12)
+     if(path==='/api/transcribe')return json({text:await voice.transcribe(data.wav)})
+     if(!Number.isSafeInteger(data.id)||Object.keys(data).length!==1)throw safe(400,'请选择一条回复')
+     const row=await db.first("SELECT text FROM messages WHERE id=? AND author='ai' AND done=1",data.id)
+     if(!row?.text||row.text.length>160||confidential(row.text))throw safe(400,'这条消息不支持语音')
+     const wav=await voice.speak(row.text)
+     return new Response(wav,{headers:{...headers,'Content-Type':'audio/wav'}})
     }
     if(path==='/api/chat')return await chat(db,env,who,data,provider)
     if(path==='/api/memories'){

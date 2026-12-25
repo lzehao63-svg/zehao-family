@@ -7,7 +7,7 @@ function store(binding){
   run:(sql,...p)=>statement(sql,p).run()
  }
 }
-const files=new Set(['/','/app.js','/style.css','/media/icons.svg','/media/home.webp','/media/LUCIDE-LICENSE.txt'])
+const files=new Set(['/','/app.js','/voice.js','/style.css','/media/icons.svg','/media/home.webp','/media/LUCIDE-LICENSE.txt'])
 export default {
  async fetch(req,env){
   try{
@@ -21,6 +21,7 @@ export default {
     }})
     return await handler(req)
    }
+   if(url.pathname==='/favicon.ico'&&req.method==='GET')return new Response(null,{status:204,headers})
    if(!files.has(url.pathname)||!['GET','HEAD'].includes(req.method))return new Response(null,{status:404,headers})
    const response=await env.ASSETS.fetch(req)
    const h=new Headers(response.headers)

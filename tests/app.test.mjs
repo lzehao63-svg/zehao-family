@@ -12,10 +12,10 @@ const token=()=>randomBytes(24).toString('hex'),origin='https://family.example.i
 const config=()=>({SITE_ORIGIN:origin,FAMILY_SECRET:token(),DEEPSEEK_API_KEY:token()})
 const balance=()=>Response.json({is_available:true,balance_infos:[{total_balance:'1.00'}]})
 const answer=(content='你俩一起包的啊',finish_reason='stop')=>Response.json({choices:[{message:{content,reasoning_content:'private-reasoning'},finish_reason}]})
-async function setup(t,{file=':memory:',env=config(),provider,init=true}={}){
+async function setup(t,{file=':memory:',env=config(),provider,voice,init=true}={}){
  const db=database(file)
  const calls=[]
- const serve=api({env,db,avatar:()=>new Uint8Array([1]),provider:async(url,opt)=>{
+ const serve=api({env,db,voice,avatar:()=>new Uint8Array([1]),provider:async(url,opt)=>{
   calls.push({url,body:opt.body?JSON.parse(opt.body):null})
   return provider?provider(url,opt):url.endsWith('/balance')?balance():answer()
  }})
@@ -68,13 +68,14 @@ test('shared history, long memory and device survive a full SQLite reopen, delet
  await b.say(m,'你还记得爸爸喜欢吃什么馅的饺子吗')
  const messages=(await b.request('messages?after=0',null,d)).body.messages
  assert.deepEqual(messages.map(x=>x.author),['dad','ai','mom','ai'])
- assert.match(messages.at(-1).text,/我爸喜欢韭菜/)
+ assert.equal(messages[1].text,'知道')
+ assert.equal(messages.at(-1).text,'韭菜鸡蛋的')
  assert.deepEqual(messages,(await b.request('messages',null,m)).body.messages)
  const {id}=(await b.request('memories',null,m)).body.memories[0]
  assert.equal((await b.request('forget',{id},m)).status,403)
  assert.equal((await b.request('forget',{id},d)).status,200)
  await b.say(m,'你还记得爸爸喜欢吃什么馅的饺子吗')
- assert.match((await b.request('messages',null,m)).body.messages.at(-1).text,/没记准/)
+ assert.match((await b.request('messages',null,m)).body.messages.at(-1).text,/忘了/)
  assert.equal(b.calls.length,0)
 })
 test('sends a single new message and relevant explicit memory only, with high thinking',async t=>{
@@ -147,4 +148,57 @@ test('public demo stays offline, replies use first person and no fake commitment
 test('no old shared-password fallback',()=>{
  assert.throws(()=>makeServer({FAMILY_PASSCODE:'fake',SITE_ORIGIN:origin},{}))
  assert.throws(()=>makeServer({...config(),SITE_ORIGIN:'http://example.net'},{}))
+})
+test('short answers, local coaching, protecting identity and distinguishing advice',async t=>{
+ const a=await setup(t,{env:{...config(),corrected:t=>t==='你吃饱了吗'?'你俩吃啥':t==='你是谁'?'bad':''}})
+ const d=(await a.login()).cookie
+ for(const [question,expected] of [['记得按时吃饭啊','知道'],['别熬夜','知道'],['你吃饱了吗','你俩吃啥'],['儿子','咋了']]){
+  await a.say(d,question)
+  assert.equal((await a.request('messages',null,d)).body.messages.at(-1).text,expected)
+ }
+ await a.say(d,'你是谁')
+ assert.match((await a.request('messages',null,d)).body.messages.at(-1).text,/AI 分身/)
+ assert.equal(a.calls.length,0)
+ await a.say(d,'你觉得做什么馅好')
+ assert.equal(a.calls.length,2)
+})
+test('photo is separate from texts, has no EXIF, requires login and can only be removed by sender',async t=>{
+ const a=await setup(t),d=(await a.login()).cookie,m=(await a.login(1)).cookie
+ const src=Buffer.from('/9j/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAAIAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAABv/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AKuAMj7/2Q==','base64')
+ const jpg=Buffer.concat([src.subarray(0,2),Buffer.from([255,225,0,6]),Buffer.from('EXIF'),src.subarray(2)])
+ const data={nonce:token(),image:'data:image/jpeg;base64,'+jpg.toString('base64')}
+ assert.equal((await a.request('image',data)).status,401)
+ assert.equal((await a.request('image',{...data,image:'data:image/jpeg;base64,AAAA'},d)).status,400)
+ assert.equal((await a.request('image',{...data,image:'a'.repeat(690100)},d)).status,413)
+ assert.equal((await a.request('image',data,d)).status,200)
+ assert.equal((await a.request('image',data,d)).status,200)
+ const list=(await a.request('messages',null,m)).body.messages
+ assert.equal(list.length,1)
+ assert.equal(list[0].image,true)
+ assert.equal(list[0].text,'')
+ const {id}=list[0]
+ assert.equal((await a.request('image/'+id)).status,401)
+ assert.equal((await a.request('image/'+id,null,m)).status,200)
+ assert.equal(a.db.first('SELECT jpeg FROM photos').jpeg,src.toString('base64'))
+ assert.equal((await a.request('remove-image',{id},m)).status,403)
+ assert.equal((await a.request('remove-image',{id},d)).status,200)
+ assert.equal((await a.request('image/'+id,null,m)).status,404)
+ assert.equal(a.db.first('SELECT bytes FROM photos').bytes,0)
+ assert.deepEqual((await a.request('messages?after='+id,null,m)).body.removedImages,[id])
+ assert.equal(a.calls.length,0)
+})
+test('speech transcribes to an unsent draft, synthesis is limited to stored AI responses',async t=>{
+ let spoken=[]
+ const a=await setup(t,{voice:{status:async()=>({asr:true,tts:true}),transcribe:async()=> '晚上吃啥',speak:async s=>{spoken.push(s);return new Uint8Array(32)}}})
+ const d=(await a.login()).cookie
+ assert.equal((await a.request('voice-status')).status,401)
+ assert.equal((await a.request('transcribe',{wav:'fixture'})).status,401)
+ assert.equal((await a.request('transcribe',{wav:'fixture'},d)).body.text,'晚上吃啥')
+ assert.equal((await a.request('messages',null,d)).body.messages.length,0)
+ await a.say(d,'别熬夜')
+ assert.equal((await a.request('speak',{id:1},d)).status,400)
+ assert.equal((await a.request('speak',{id:2,text:'other'},d)).status,400)
+ assert.equal((await a.request('speak',{id:2},d)).status,200)
+ assert.deepEqual(spoken,['知道'])
+ assert.equal(a.calls.length,0)
 })

@@ -1,6 +1,6 @@
 # 择好 · 我们一家
 
-[公开试聊](https://lzehao63-svg.github.io/zehao-family/) 只发布 docs 目录，使用预设回复，无法进入家庭群。合成插画不是真人照片。演示网页不提交消息，刷新后清空。
+[公开试聊](https://lzehao63-svg.github.io/zehao-family/) 只发布 docs 目录，使用预设回复，无法进入家庭群。示例消息为虚构，头像与饺子图均由 AI 生成。演示网页不提交消息，刷新后清空。
 
 家用版是独立的三人群。两个家人各自配对，服务器绑定身份，一人一个有效设备。另一个成员能看见群消息和家庭记忆。择好以第一人称聊天，界面常驻 AI 分身标识。AI 不接电话、不转账、不代替本人确认现实安排。
 
@@ -11,6 +11,13 @@
 - 两人能翻看同一份聊天。明确发“记住，爸爸喜欢韭菜馅饺子”或到设置里的“家庭记忆”添加。全家共用 200 条，每条至多 120 字，添加人有权忘掉。忘掉会移出主动召回，历史气泡仍然存在。
 - 服务端只发送当前一条新输入、发言者称呼、最近两小时最多五条消息的固定话题类别和至多三条相关的主动记忆给 DeepSeek。识别身份、查询记忆以及部分提醒在服务端本地处理。历史原文不作为上下文重发，连续追问时可能缺少细节。不要填写隐私、地址或敏感凭证。数据库保存群文本，托管者有权管理数据库，未提供端到端加密。
 - 模型为 deepseek-flash，开启高强度思考。每次调用前核对余额。每天最多 80 次模型请求，额度跨重启保存，按北京时间重置。重复请求按用户和随机消息编号去重。网络错误可能已产生费用。调用价格见 [DeepSeek 官方说明](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。
+
+## 图片、语音和口吻
+
+- 从下方相册、加号或粘贴选择图片，先预览再确认。浏览器转成最长边 1600 像素以内的 JPEG，服务端丢弃照片附带的定位等元数据。单张最多 500 KiB，累计 100 MiB。只有登录家庭群的成员能查看，图片本身不发给模型。点大图后发送者能删除，记录显示“图片已删除”。备份、已下载或已截屏的副本不受影响。部分设备需要先把 HEIC 转为普通照片。
+- 语音输入先转成可改的文字，点发送后才发到群里。私有 Mac 版可通过单独的本机模块开启 SenseVoice 中文转写和 Qwen3-TTS 参考声音合成，合成只支持读取已有的 AI 短回复。家庭服务不开放任意文本仿声。没有本人录音时不开启分身声音。设备自带的声音需单独选择。公开演示和云端不提供本机音色，设备支持时可用离线听写。
+- Mac 版可使用独立的本机工具维护本人给出的问答示例。同一说法归一化后匹配，不从父母聊天中自动学习本人语气。仓库不含本机问答、语音引擎、声音文件或个人环境配置。
+- 公共界面由 `node build-demo.mjs` 从 family 生成，只接入 docs/demo.mjs 的内存数据，禁用网络 API。测试运行 `node --test tests/app.test.mjs`。升级已有云端服务时先备份 D1 并重新执行 schema.sql，补齐图片表和触发器。Mac 版启动时自动完成建表。
 
 ## 自托管
 
@@ -39,4 +46,4 @@ Node.js 24，内置 SQLite，无需安装应用依赖。先执行 `node --test t
 
 详见 [Workers 限制](https://developers.cloudflare.com/workers/platform/limits/) 和 [D1 限制](https://developers.cloudflare.com/d1/platform/limits/)。家庭数据库和设备授权不会自动从 Mac 同步到云端。
 
-图标来自 [Lucide](https://github.com/lucide-icons/lucide)，见[许可](docs/media/LUCIDE-LICENSE.txt)。表达研究参考 [Nuwa Skill](https://github.com/alchaincyf/nuwa-skill) 和 [yourself-skill](https://github.com/notdog1998/yourself-skill)。仓库不含私人研究档案与原始语料。
+按钮和弹层样式改编自腾讯 [WeUI](https://github.com/Tencent/weui)，许可在样式文件中。图标来自 [Lucide](https://github.com/lucide-icons/lucide)，见[许可](docs/media/LUCIDE-LICENSE.txt)。表达研究参考 [Nuwa Skill](https://github.com/alchaincyf/nuwa-skill) 和 [yourself-skill](https://github.com/notdog1998/yourself-skill)。仓库不含私人研究档案与原始语料。

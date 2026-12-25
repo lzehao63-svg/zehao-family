@@ -3,67 +3,69 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow,noarchive">
-  <meta name="theme-color" content="#e4f3ff">
+  <meta name="theme-color" content="#ededed">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="择好演示">
-  <title>择好 · AI 分身公开演示</title>
-  <link rel="icon" href="./media/icon.png">
-  <link rel="apple-touch-icon" href="./media/icon.png">
-  <link rel="manifest" href="./app.webmanifest">
-  <link rel="stylesheet" href="./style.css">
-  <link rel="preload" as="image" href="./media/zehao.webp">
-  <script type="module" src="./app.js"></script>
+  <title>我们一家 · 择好 AI 分身演示</title>
+  <link rel="icon" href="media/icon.png">
+  <link rel="manifest" href="app.webmanifest">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
 </head>
 <body>
-  <div class="scenery" aria-hidden="true"></div>
-  <div id="app">
+  <main id="gate"><p id="checking" class="center">正在打开演示…</p><button id="recheck" hidden>重试</button><noscript>请启用 JavaScript</noscript></main>
+  <div id="room" hidden>
     <header>
-      <div class="brand">
-        <img id="mini" src="./media/icon.png" width="42" height="42" alt="" hidden>
-        <h1>择好</h1><span class="tag">AI 分身 · 演示</span>
-      </div>
-      <nav aria-label="聊天工具">
-        <button id="sound" aria-label="开启自动朗读" aria-pressed="false" title="自动朗读"><i data-icon="VolumeX"></i></button>
-        <button id="more" aria-label="更多设置" aria-haspopup="dialog" title="更多设置"><i data-icon="Ellipsis"></i></button>
-      </nav>
+      <button id="sound" aria-label="开启自动朗读" aria-pressed="false" title="自动朗读"><i data-icon="VolumeX"></i></button>
+      <div><h1 id="roomTitle" tabindex="-1">我们一家 (3)</h1><p id="identity">择好 AI 分身 · 演示</p></div>
+      <button id="more" aria-label="聊天设置" aria-haspopup="dialog" title="聊天设置"><i data-icon="Ellipsis"></i></button>
     </header>
-    <main id="main" tabindex="-1">
-      <section id="intro" aria-labelledby="greeting">
-        <div class="picture">
-          <div class="disc"></div>
-          <img src="./media/zehao.webp" alt="择好 AI 分身头像" width="280" height="280" fetchpriority="high">
-        </div>
-        <h2 id="greeting">爸妈，今天过得怎么样？</h2>
-        <div class="ideas" aria-label="选一句开始聊天">
-          <button><i data-icon="CookingPot"></i>今天做了好吃的</button>
-          <button><i data-icon="Sprout"></i>刚出去走了走</button>
-          <button><i data-icon="Heart"></i>有点想你了</button>
-        </div>
+    <div id="network" role="status" hidden>暂时没连上，正在重试</div>
+    <main id="main" aria-label="家庭群消息" tabindex="0">
+      <p id="demo" hidden>本页模拟聊天，消息和照片不会发出去</p>
+      <p id="loading" class="center">正在获取群消息…</p>
+      <section id="empty" class="center" hidden>
+        <div id="portrait"></div>
+        <h2>爸 妈</h2>
+        <p>你俩干啥呢</p>
       </section>
-      <section id="chat" aria-label="聊天内容" role="log" aria-relevant="additions" aria-live="polite" hidden></section>
+      <div id="history" hidden>
+        <button id="older">查看更多消息</button>
+        <div id="chat" role="log" aria-label="聊天记录" aria-live="polite" aria-relevant="additions"></div>
+      </div>
+      <p id="pending" role="status" hidden>对方正在输入…</p>
     </main>
     <footer>
-      <button id="latest" aria-label="回到最新消息" hidden><i data-icon="ArrowDown"></i></button>
+      <button id="latest" hidden><i data-icon="ArrowDown"></i><span>回到最新</span></button>
       <div id="notice" role="status" hidden></div>
+      <div id="failure" hidden>
+        <p id="reason" role="alert"></p>
+        <button id="retry"><i data-icon="RotateCcw"></i>重试</button>
+        <button id="dismiss" aria-label="关闭重试提示"><i data-icon="X"></i></button>
+      </div>
       <form id="composer">
-        <textarea id="text" rows="1" maxlength="600" autocomplete="off" aria-label="输入消息，最多 600 个字" placeholder="和我聊两句…"></textarea>
-        <button type="button" class="action" id="mic" aria-label="语音输入"><i data-icon="Mic"></i></button>
-        <button class="action" id="send" aria-label="发送" hidden><i data-icon="ArrowUp"></i></button>
-        <button type="button" class="action" id="stop" aria-label="停止回复" hidden><i data-icon="Square"></i></button>
+        <button id="mic" type="button" class="round" aria-label="切换到语音输入" title="语音输入"><i data-icon="AudioLines"></i></button>
+        <textarea id="text" rows="1" autocomplete="off" maxlength="600" aria-label="输入消息，最多 600 个字" enterkeyhint="send"></textarea>
+        <button id="record" type="button" hidden>点一下 说话</button>
+        <button id="photo" type="button" title="从相册选择" aria-label="从相册选择图片"><i data-icon="Image"></i></button>
+        <button id="plus" type="button" aria-label="更多发送方式" aria-expanded="false" aria-controls="tray"><i data-icon="CirclePlus"></i></button>
+        <button id="send" type="submit" hidden>发送</button>
       </form>
-      <div id="status">本页使用预设回复，请勿输入隐私信息</div>
+      <div id="tray" hidden>
+        <button id="pick"><i data-icon="Image"></i>相册</button>
+        <button id="take"><i data-icon="Camera"></i>拍摄</button>
+        <button id="talk"><i data-icon="Mic"></i>语音输入</button>
+        <button id="notes"><i data-icon="NotebookPen"></i>家庭记忆</button>
+      </div>
+      <input id="library" type="file" accept="image/*" hidden>
+      <input id="camera" type="file" accept="image/*" capture="environment" hidden>
     </footer>
   </div>
   <dialog id="sheet" aria-labelledby="heading">
-    <div class="sheetTop">
-      <h2 id="heading">聊天设置</h2>
-      <button id="close" aria-label="关闭"><i data-icon="X"></i></button>
-    </div>
+    <div class="sheetTop"><h2 id="heading"></h2><button id="close" aria-label="关闭"><i data-icon="X"></i></button></div>
     <div id="panel"></div>
   </dialog>
-  <noscript>请用支持 JavaScript 的浏览器打开。</noscript>
 </body>
 </html>
