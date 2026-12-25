@@ -387,3 +387,16 @@ test('ordinary homecoming questions stay short, avoid invented dates and work of
  const {finishReply}=await import('../persona.mjs')
  for(const text of ['我腊月二十八回去','我初三回去','明天晚上回来','我周五回家'])assert.doesNotMatch(finishReply(text),/回[家去来]/)
 })
+test('family chat header is a single centered title with the settings control',()=>{
+ for(const kind of ['family','docs']){
+   const read=file=>readFileSync(new URL('../'+kind+'/'+file,import.meta.url),'utf8')
+   const html=read('index.html'),js=read('app.js')
+   const header=html.match(/<header>([\s\S]*?)<\/header>/)[1]
+   assert.match(header,/id="roomTitle"/)
+   assert.match(header,/id="more" aria-label="聊天设置"/)
+   assert.doesNotMatch(header,/<p\b|AI|分身|查看|照片|只读/)
+   assert.doesNotMatch(js,/\$\('identity'\)|儿子 · AI 分身/)
+   assert.equal(header.replace(/<[^>]*>/g,'').trim(),kind==='family'?'我们一家 (3)':'我们一家 (3) · 演示')
+   if(kind==='family')assert.match(html,/id="login"[\s\S]*?由 AI 回复[\s\S]*?群消息和照片[\s\S]*?<\/form>/)
+ }
+})

@@ -66,10 +66,7 @@ sheet.onclick=e=>{
   if (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) close()
 }
 const demo=window.ZEHAO_DEMO
-if(demo){
-  $('identity').textContent='儿子 · AI 分身 · 演示'
-  $('demo').hidden=false
-}
+if(demo)$('demo').hidden=false
 let speech={}, speakingMode=false, working=false
 const voice=demo?null:window.familyVoice
 function stopReading(){
@@ -264,7 +261,7 @@ function avatar(author){
     img.alt=''
     img.onerror=()=>img.remove()
     el.setAttribute('aria-label','查看儿子头像')
-    el.onclick=()=>viewer(img.src,'儿子 · AI 分身')
+    el.onclick=()=>viewer(img.src,'儿子')
     el.append(img)
   }else el.setAttribute('aria-hidden','true')
   return el
@@ -747,12 +744,12 @@ function settings(){
   const members=element('div','members')
   for(const who of ['dad','mom','ai']){
     const person=element('div')
-    person.append(avatar(who),element('p','',displayName(who)+(who==='ai'?' · AI 分身':'')))
+    person.append(avatar(who),element('p','',displayName(who)))
     members.append(person)
   }
   const description=demo?'模拟对话使用预设回复。消息和照片只在本页显示，刷新后重置。'
     :readOnly()?'你可以查看爸妈的群消息、照片和分身回复，不能在这里发消息或修改记录。'
-    :'“儿子”是 AI 分身。择好本人也能查看群消息和照片。只有文字、近期话题类别和相关记忆用于生成回复，照片不发给 AI。重要安排请与本人确认。'
+    :'群里“儿子”的消息由 AI 回复。择好也能看群消息和照片。生成回复时只用当条文字、近期话题类别和相关记忆，照片不发给 AI。重要安排请跟择好确认。'
   const options=readOnly()?[]:[button('家庭记忆',()=>memories(),'NotebookPen','option')]
   open('聊天设置',members,size,...options,
     element('p','',description),
@@ -815,7 +812,6 @@ function enter({me}){
   $('library').disabled=$('camera').disabled=readOnly()
   $('empty').querySelector('h2').textContent=readOnly()?'还没有消息':'爸 妈'
   $('empty').querySelector('p').textContent=readOnly()?'爸妈发消息后会显示在这里':'你俩干啥呢'
-  if(!demo)$('identity').textContent=readOnly()?'儿子是 AI 分身 · 我在查看 · 只读':'儿子是 AI 分身 · 择好能看群消息和照片'
   if(!readOnly())voice?.status().then(result=>{
     if(token!==generation)return
     speech=result
