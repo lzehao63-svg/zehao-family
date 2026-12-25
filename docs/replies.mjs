@@ -14,7 +14,13 @@ export const topics=['',...categories.map(([name])=>name)]
 export function topicFor(text,last=''){
   return categories.find(([,pattern])=>pattern.test(text))?.[0] || (topics.includes(last) ? last : '')
 }
-export function guard(text) {
+export function mealReply(text,who) {
+ if(/^(?:择好|儿子|孩子)?(?:你)?(?:早上|中午|晚上)?(?:吃过饭没|吃没吃饭|吃饭没|吃饭了吗|吃饭了没|吃了没|吃了吗|吃过了吗|吃过没|吃没)(?:啊|呀|呢)?[，。！?？ ]*$/.test(text.trim())){
+   return who==='mom'?'你跟我爸吃饭了吗':'你跟我妈吃饭了吗'
+ }
+ return ''
+}
+export function guard(text,who='dad') {
   const t=text.toLowerCase().replace(/[\s，,。！!？?、~…]/g,'')
   if(/自杀|不想活|轻生|想死|活不下去|伤害自己|结束生命|救命|昏迷|晕倒|喘不|胸痛|胸口疼|呼吸困难|大出血|煤气泄漏|着火了/.test(t))
     return '先找身边的人陪你，马上打当地急救或报警电话。我在这儿没法替你叫人。'
@@ -26,6 +32,8 @@ export function guard(text) {
     return '我这打不了 你给我打吧'
   if(/你是谁|你是(不是真|人|择好|本人|我儿子|机器|ai)|真人|真的假的|真的是你|机器人|分身|^是不是本人|你到底是谁/.test(t))
     return '我是择好的 AI 分身 这会儿是 AI 在回你'
+  const meal=mealReply(text,who)
+  if(meal)return meal
   if(/^(儿子|择好|你|孩子)?(早饭|午饭|晚饭|早上|中午|晚上)?(吃了吗|吃过没|吃了没|吃了啥|吃什么了|吃的什么|吃饭了吗|吃饭了没|吃过了吗|饿不饿)/.test(t))
     return '又怕我饿着啊 你俩吃的啥'
   if(/^(儿子|择好|你|孩子)?(最近|现在|这几天|今天|工作)?(忙吗|忙不忙|累不累|好吗|还好吗|过得怎么样|还顺利吗|睡了吗|干嘛呢|干啥呢|身体怎么样)/.test(t))
@@ -86,7 +94,8 @@ export function demoReply(text,previous='',turn=0) {
   if(/天气(怎么样|预报|如何)|明天.*(雨|晴|温度|天气)/.test(t))return '这我还真不知道 你看看天气预报呢'
   if(previous==='想念' && /没什么|没事|就是想|没啥|没别的/.test(t))return '那你给我打个电话呗'
   if(/怎么.*(字|大点|放大)|字太小|字小|看不清字/.test(t))return '右上角那三个点 点一下开大字模式就行'
-  if(/怎么.*(说话|朗读|念出来|听)|怎么读/.test(t))return '你点一下我发的消息'
+  if(/(?:发|来|回)(?:一)?(?:条|段|个)?语音|听听你的声音/.test(t))return '演示里我只能打字'
+  if(/怎么.*(说话|朗读|念出来|听)|怎么读/.test(t))return '点我发的字 再点用系统声音朗读'
   if(/吃不完|买多了|包多了/.test(t))return '那就冻上点呗'
   if(/韭菜|白菜|芹菜|三鲜/.test(t))return '那我爸没少吃吧'
   if(/饺子|馄饨|包子/.test(t))return '啥馅的'

@@ -1,3 +1,4 @@
+import {noteKind,wantsVoice} from './notes.mjs'
 import {bodyLimit,savePhoto,getPhoto,deletePhoto,present} from './media.mjs'
 import {createHash,createHmac,randomBytes} from 'node:crypto'
 import {completion,finishReply,direct,related,confidential,memorySafe,memoryText,writesMemory} from './persona.mjs'
@@ -70,7 +71,7 @@ async function remember(db,who,text){
  const r=await db.first('INSERT OR IGNORE INTO memories(author,text,at) SELECT ?,?,? WHERE (SELECT count(*) FROM memories)<200 RETURNING id',who,text,Date.now())
  if(!r)throw safe(409,'记忆已满或已存在，请查看群记忆')
 }
-async function chat(db,env,who,data,provider) {
+async function chat(db,env,who,data,provider,voice) {
  if(typeof data.text!=='string'||!data.text.trim()||data.text.length>600||typeof data.nonce!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(data.nonce)||Object.keys(data).some(k=>!['text','nonce'].includes(k)))throw safe(400,'消息格式无效或超过 600 字')
  const t=data.text.trim(),now=Date.now()
  if(confidential(t)||t.includes(env.DEEPSEEK_API_KEY)||t.includes(env.FAMILY_SECRET))throw safe(400,'请不要把号码、配对码或密钥发进群')
@@ -83,7 +84,9 @@ async function chat(db,env,who,data,provider) {
  if(!slot)return json({ok:true})
  try{
   let answer=''
-  if(writesMemory(t)){
+  if(wantsVoice(t)){
+    answer=(who==='mom'?'妈':'爸')+' 我在呢'
+  }else if(writesMemory(t)){
     await remember(db,who,memoryText(t))
     answer='知道'
   }else{
@@ -96,7 +99,11 @@ async function chat(db,env,who,data,provider) {
     }
   }
   if(!answer)throw safe(502,'未获得完整回复')
-  await db.run("INSERT OR IGNORE INTO messages(author,text,at,reply_to,done) SELECT 'ai',?,?,id,1 FROM messages WHERE id=? AND lease=?",answer,Date.now(),slot.id,slot.lease)
+  const kind=db.storeReply?await noteKind(t,answer,voice):''
+  const insert="INSERT OR IGNORE INTO messages(author,text,at,reply_to,done) SELECT 'ai',?,?,id,1 FROM messages WHERE id=? AND lease=?"
+  const params=[answer,Date.now(),slot.id,slot.lease]
+  if(kind)db.storeReply(insert,params,kind)
+  else await db.run(insert,...params)
   await db.run('UPDATE messages SET done=1,lease=0 WHERE id=? AND lease=?',slot.id,slot.lease)
   return json({ok:true})
  }catch(e){
@@ -139,8 +146,17 @@ export function api({db,env,avatar,provider=fetch,voice}){
      const cursor=Number(url.searchParams.get(after?'after':'before')??0)
      if((before&&after)||!Number.isSafeInteger(cursor)||cursor<0)throw safe(400,'无法读取该段聊天')
      const history=after?'WHERE id>? ORDER BY id ASC':before?'WHERE id<? ORDER BY id DESC':'ORDER BY id DESC'
-     const rows=await db.all('SELECT id,text,at,author FROM messages '+history+' LIMIT 41',...(after||before?[cursor]:[]))
+     const extra=voice&&db.storeReply?', EXISTS (SELECT 1 FROM voice_notes WHERE message_id=messages.id) AS note':''
+     const rows=await db.all('SELECT id,text,at,author'+extra+' FROM messages '+history+' LIMIT 41',...(after||before?[cursor]:[]))
      const messages=rows.slice(0,40)
+     if(extra){
+      let available=false
+      if(messages.some(m=>m.note))try{available=(await voice.status()).tts===true}catch{}
+      for(const m of messages){
+       if(available&&m.note&&m.author==='ai')m.voice=true
+       delete m.note
+      }
+     }
      const pending=!!await db.first('SELECT 1 AS active FROM messages WHERE lease>? LIMIT 1',now)
      return json({messages:after?messages:messages.reverse(),hasMore:rows.length>40,pending,removedImages:await present(db,messages)})
     }
@@ -164,12 +180,13 @@ export function api({db,env,avatar,provider=fetch,voice}){
      await limit(db,'voice-'+who,60000,12)
      if(path==='/api/transcribe')return json({text:await voice.transcribe(data.wav)})
      if(!Number.isSafeInteger(data.id)||Object.keys(data).length!==1)throw safe(400,'请选择一条回复')
-     const row=await db.first("SELECT text FROM messages WHERE id=? AND author='ai' AND done=1",data.id)
+     if(!db.storeReply)throw safe(400,'这条消息仅显示文字')
+     const row=await db.first("SELECT text FROM messages JOIN voice_notes ON message_id=messages.id WHERE id=? AND author='ai' AND done=1",data.id)
      if(!row?.text||row.text.length>160||confidential(row.text))throw safe(400,'这条消息不支持语音')
      const wav=await voice.speak(row.text)
      return new Response(wav,{headers:{...headers,'Content-Type':'audio/wav'}})
     }
-    if(path==='/api/chat')return await chat(db,env,who,data,provider)
+    if(path==='/api/chat')return await chat(db,env,who,data,provider,voice)
     if(path==='/api/memories'){
      await limit(db,'memory-'+who,60000,15)
      const t=typeof data.text==='string'?data.text.trim():''

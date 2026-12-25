@@ -6,7 +6,7 @@
     credentials:'same-origin',cache:'no-store',mode:'same-origin',redirect:'error',signal,
     method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},
     body:body?JSON.stringify(body):undefined
-  }).then(r=>{if(!r.ok)throw Error('无法完成语音请求');return r})
+  }).then(r=>{if(!r.ok)throw Object.assign(Error('无法完成语音请求'),{status:r.status});return r})
   function pcmWav(samples) {
     const bytes=new Uint8Array(44+2*samples.length), v=new DataView(bytes.buffer)
     const label=(i,s)=>bytes.set(new TextEncoder().encode(s),i)
@@ -67,28 +67,39 @@
     const p=player
     if(!p)return
     player=null
-    p.controller.abort()
-    p.audio.pause()
-    p.done?.()
-    if(p.url)URL.revokeObjectURL(p.url)
     clearTimeout(p.timer)
+    p.controller.abort()
+    if(p.source){
+      p.source.onended=null
+      p.source.stop()
+      p.source.disconnect()
+    }
+    p.context.close().catch(()=>{})
+    p.done?.()
   }
-  async function play(id){
+  async function play(id,onStart){
     stop()
-    const p=player={controller:new AbortController(),audio:new Audio()}
+    // Unlock output within the tap gesture, before waiting for the server.
+    const Context=window.AudioContext || window.webkitAudioContext
+    const p=player={controller:new AbortController(),context:new Context()}
     p.timer=setTimeout(()=>p.controller.abort(),99000)
     try{
+      await p.context.resume()
+      if(player!==p)return
       const response=await request('speak',p.controller.signal,{id})
-      const blob=await response.blob()
+      const data=await response.arrayBuffer()
+      if(player!==p)return
+      const buffer=await p.context.decodeAudioData(data)
       if(player!==p)return
       clearTimeout(p.timer)
-      p.url=URL.createObjectURL(blob)
-      p.audio.src=p.url
-      await new Promise((resolve,reject)=>{
-        p.done=resolve
-        p.audio.onended=resolve
-        p.audio.onerror=reject
-        p.audio.play().catch(reject)
+      const source=p.context.createBufferSource()
+      source.buffer=buffer
+      source.connect(p.context.destination)
+      await new Promise(resolve=>{
+        p.done=source.onended=resolve
+        source.start()
+        p.source=source
+        onStart?.(buffer.duration)
       })
     }finally{if(player===p)stop()}
   }

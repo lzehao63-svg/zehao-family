@@ -144,6 +144,9 @@ test('public demo stays offline, replies use first person and no fake commitment
  for(const msg of ['有点想你了','你什么时候回来','打电话给我','吃了没','工作忙吗','我想你了','今天做饭了'])
    assert.doesNotMatch(demoReply(msg),/择好|他|我一定回来/)
  assert.match(demoReply('你是谁'),/AI 分身/)
+ assert.equal(demoReply('你吃饭了吗'),'你跟我妈吃饭了吗')
+ assert.equal(guard('你吃饭了吗？','mom'),'你跟我爸吃饭了吗')
+ assert.equal(demoReply('发个语音呗'),'演示里我只能打字')
 })
 test('no old shared-password fallback',()=>{
  assert.throws(()=>makeServer({FAMILY_PASSCODE:'fake',SITE_ORIGIN:origin},{}))
@@ -187,7 +190,7 @@ test('photo is separate from texts, has no EXIF, requires login and can only be 
  assert.deepEqual((await a.request('messages?after='+id,null,m)).body.removedImages,[id])
  assert.equal(a.calls.length,0)
 })
-test('speech transcribes to an unsent draft, synthesis is limited to stored AI responses',async t=>{
+test('speech transcribes to an unsent draft, synthesis is limited to a requested voice note',async t=>{
  let spoken=[]
  const a=await setup(t,{voice:{status:async()=>({asr:true,tts:true}),transcribe:async()=> '晚上吃啥',speak:async s=>{spoken.push(s);return new Uint8Array(32)}}})
  const d=(await a.login()).cookie
@@ -198,7 +201,57 @@ test('speech transcribes to an unsent draft, synthesis is limited to stored AI r
  await a.say(d,'别熬夜')
  assert.equal((await a.request('speak',{id:1},d)).status,400)
  assert.equal((await a.request('speak',{id:2,text:'other'},d)).status,400)
- assert.equal((await a.request('speak',{id:2},d)).status,200)
- assert.deepEqual(spoken,['知道'])
+ assert.equal((await a.request('speak',{id:2},d)).status,400)
+ assert.equal((await a.say(d,'发个语音呗')).status,200)
+ assert.deepEqual(spoken,[])
+ assert.equal((await a.request('speak',{id:4},d)).status,200)
+ assert.deepEqual(spoken,['爸 我在呢'])
  assert.equal(a.calls.length,0)
+})
+
+test('voice notes are occasional, shared across readers, persisted, and only synthesized on tap',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'family-voice-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ let enabled=true,spoken=[]
+ const voice={status:async()=>({tts:enabled,asr:true}),speak:async text=>{spoken.push(text);return new Uint8Array(64)}}
+ const options={file:join(dir,'test.sqlite'),voice,env:config()}
+ const a=await setup(t,options)
+ const d=(await a.login()).cookie,m=(await a.login(1)).cookie
+ const notes=async(o,who)=>(await o.request('messages',null,who)).body.messages.filter(x=>x.voice)
+ const dinner='吃饭了吗'
+ for(let i=0;i<9;i++)assert.equal((await a.say(i%2?m:d,dinner)).status,200)
+ assert.deepEqual(await notes(a,d),[])
+ await Promise.all([a.say(m,dinner),a.say(d,dinner)])
+ const list=await notes(a,m)
+ assert.equal(list.length,1)
+ assert.equal(list[0].voice,true)
+ assert.match(list[0].text,/^你跟我[爸妈]吃饭了吗$/)
+ assert.deepEqual(list,await notes(a,d))
+ a.close()
+ const b=await setup(t,{...options,init:false})
+ assert.deepEqual(list,await notes(b,d))
+ assert.deepEqual(spoken,[])
+ for(let i=0;i<10;i++)assert.equal((await b.say(i%2?m:d,dinner)).status,200)
+ assert.deepEqual(list,await notes(b,m))
+ b.db.run('UPDATE messages SET at=? WHERE id=?',Date.now()-7*3600000,list[0].id)
+ assert.equal((await b.say(m,dinner)).status,200)
+ assert.equal((await notes(b,d)).length,2)
+ assert.deepEqual(spoken,[])
+ enabled=false
+ assert.deepEqual(await notes(b,d),[])
+ assert.equal((await b.say(m,'发条语音吧')).status,200)
+ enabled=true
+ assert.equal((await notes(b,d)).length,2)
+ assert.equal(b.calls.length,0)
+})
+test('text-only and sensitive messages stay out of the voice path',async t=>{
+ const {noteKind,wantsVoice}=await import('../notes.mjs')
+ const voice={status:async()=>({tts:true}),speak:async()=>{}}
+ for(const ask of ['别发语音','要开会，发文字吧','别给我发语音了','让你爸给我发条语音','用语音给我说验证码','发个语音红包'])assert.equal(wantsVoice(ask),false)
+ for(const ask of ['想听听你的声音','给妈发个语音吧','儿子发条语音呗'])assert.equal(wantsVoice(ask),true)
+ for(const ask of ['我在开会 你吃饭没','我吃饭了 别发语音','给妈妈转账买饺子','记住，爸爸爱吃饺子','你知道我吃什么药吗','爸爸做手术前没吃饭','吃饭后胸口疼','你吃饭了吗 能帮我带个话吗'])assert.equal(await noteKind(ask,'你跟我爸吃饭了吗',voice),'')
+ assert.equal(await noteKind('吃饭了吗','知道',voice),'')
+ assert.equal(await noteKind('吃饭了吗','你跟我爸吃饭了吗',null),'')
+ assert.equal(await noteKind('吃饭了吗','你跟我爸吃饭了吗',{...voice,status:async()=>{throw Error()}}),'')
+ assert.equal(await noteKind('吃饭了吗','你跟我爸吃饭了吗',voice),'occasional')
 })

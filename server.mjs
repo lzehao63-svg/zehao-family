@@ -1,3 +1,4 @@
+import {storeReply} from './notes.mjs'
 import {bodyLimit} from './media.mjs'
 import {createServer} from 'node:http'
 import {readFileSync,mkdirSync,chmodSync} from 'node:fs'
@@ -15,7 +16,9 @@ export function database(file) {
  if(file!==':memory:')chmodSync(file,0o600)
  raw.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=4000; PRAGMA secure_delete=ON;')
  raw.exec(readFileSync(new URL('schema.sql',import.meta.url),'utf8'))
+ raw.exec("CREATE TABLE IF NOT EXISTS voice_notes(message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE); CREATE INDEX IF NOT EXISTS recent_ai ON messages(id DESC) WHERE author='ai';")
  return {
+  storeReply:(q,params,kind)=>storeReply(raw,q,params,kind),
   first:(q,...args)=>raw.prepare(q).get(...args),
   all:(q,...args)=>raw.prepare(q).all(...args),
   run:(q,...args)=>raw.prepare(q).run(...args),

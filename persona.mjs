@@ -26,7 +26,7 @@ export function related(text,who,rows) {
  }).filter(x=>x.points>=2).sort((a,b)=>b.points-a.points||b.r.id-a.r.id).slice(0,3).map(x=>x.r)
 }
 export function direct(text,who,hits,corrected) {
- return guard(text)||(typeof corrected==='function' && corrected(text))||concise(text)||shortAnswer(text,who,hits)
+ return guard(text,who)||(typeof corrected==='function' && corrected(text))||concise(text)||shortAnswer(text,who,hits)
 }
 function styleFor(text,prev) {
  if (/不用|我说的|听错|没说|说错|不对|意思是/.test(text))return '听错就直接改口，别复述一遍错误。'

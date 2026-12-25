@@ -35,7 +35,7 @@ async function api(path,data){
  }
  if(name==='chat'){
   const t=data.text.trim()
-  let answer=guard(t)
+  let answer=guard(t,me)
   if(!answer&&writesMemory(t)){remember(memoryText(t));answer='知道'}
   if(!answer){
     const person=/我妈|你妈|妈妈/.test(t)?'mom':/我爸|你爸|爸爸|我喜欢/.test(t)?'dad':null

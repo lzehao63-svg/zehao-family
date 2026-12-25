@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id)
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const sheet = $('sheet'), panel = $('panel'), chat = $('chat'), input = $('text'), main = $('main')
 const synth = window.speechSynthesis
-let autoRead = false, playing, current, recording, timer, session = false
+let playing, current, recording, timer, session = false
 let failed, closeTimer, pollTimer, generation=0, first=0, last=0, synced=false, syncing=false, paging=false, pending=false
 
 function element(tag, cls = '', text = '') {
@@ -70,35 +70,23 @@ if(demo){
 }
 let speech={}, speakingMode=false, working=false
 const voice=demo?null:window.familyVoice
-function setRead(on) {
-  autoRead=on
-  $('sound').setAttribute('aria-pressed',String(on))
-  $('sound').setAttribute('aria-label',on?'关闭自动朗读':'开启自动朗读')
-  $('sound').replaceChildren(icon(on?'Volume2':'VolumeX'))
-  if (!on) stopReading()
-}
 function stopReading(){
-  if (!playing) return
-  playing.btn?.classList.remove('reading')
+  const previous=playing
+  if(!previous)return
   playing=null
-  voice?.stop()
-  synth?.cancel()
-}
-function read(btn,system=false) {
-  const same=btn && playing?.btn===btn
-  stopReading()
-  if (same || !btn || recording) return
-  if(!system && btn.dataset.ai && speech.tts){
-    const play=playing={btn}
-    btn.classList.add('reading')
-    voice.play(Number(btn.dataset.id)).then(()=>{if(playing===play)stopReading()}).catch(()=>{
-      if(playing===play){setRead(false);notice('暂时无法播放分身语音')}
-    })
-    return
+  if(previous.utt){
+    previous.btn.classList.remove('reading')
+    synth.cancel()
+  }else{
+    voice.stop()
+    previous.reset()
   }
+}
+function readSystem(btn){
+  if(recording || !session || document.hidden)return
+  stopReading()
   const voices=synth?.getVoices().filter(v=>v.localService && /^(zh|cmn)/i.test(v.lang)) || []
-  if (!voices.length) {
-    setRead(false)
+  if(!voices.length || !window.SpeechSynthesisUtterance){
     notice('没有可用的本机中文声音，请先在系统设置里下载。',4600)
     return
   }
@@ -107,23 +95,13 @@ function read(btn,system=false) {
   utt.lang=utt.voice.lang
   playing={btn,utt}
   btn.classList.add('reading')
-  utt.onend=()=>{if (playing?.utt===utt) stopReading()}
-  utt.onerror=()=>{if (playing?.utt===utt) {setRead(false);notice('请检查设备的语音设置')}}
-  synth.speak(utt)
+  utt.onend=()=>{if(playing?.utt===utt)stopReading()}
+  utt.onerror=()=>{
+    if(playing?.utt===utt){stopReading();notice('请检查设备的语音设置')}
+  }
+  try{synth.speak(utt)}catch{utt.onerror()}
 }
 synth?.getVoices()
-$('sound').onclick=()=>{
-  if(recording)return notice('请先结束语音输入')
-  if(autoRead || playing){setRead(false);return notice('朗读已关闭')}
-  const mode=speech.tts?'分身语音':'本机系统声音'
-  open('自动朗读',element('p','',speech.tts?'用合成的分身语音播放择好的新回复。':'分身语音未启用，可以用设备自带的中文声音朗读择好的新回复。'),
-   button('开启'+mode,()=>{
-     close()
-     setRead(true)
-     notice('已开启'+mode)
-     read(Array.from(chat.querySelectorAll('[data-ai]')).pop())
-   },'Volume2','primary'),button('取消',close,null,'cancel'))
-}
 function mode(on){
   speakingMode=on
   if(on && speech.asr && voice)notice('录音会发到家用 Mac 转文字，核对后手动发送。每次最多 28 秒。',0)
@@ -297,15 +275,18 @@ function markTimes(){
 }
 function actionFor(btn){
   if(recording)return
-  if(playing?.btn===btn){stopReading();return}
-  if(btn.dataset.ai && speech.tts){read(btn);return}
   const actions=[]
   if(navigator.clipboard)actions.push(button('复制',async()=>{
     try{await navigator.clipboard.writeText(btn.textContent);notice('已复制')}
     catch{notice('复制失败，请检查浏览器权限')}
     close()
   },'Copy','choice'))
-  actions.push(button('用系统声音朗读',()=>{close();read(btn,true)},'Volume2','choice'))
+  const reading=playing?.btn===btn
+  actions.push(button(reading?'停止系统朗读':'用系统声音朗读',()=>{
+    close()
+    if(reading){if(playing?.btn===btn)stopReading()}
+    else readSystem(btn)
+  },reading?'Square':'Volume2','choice'))
   open('消息',...actions)
 }
 function removed(id){
@@ -331,7 +312,88 @@ function viewPhoto(src,id,own){
   viewer(src,'查看图片',actions)
   sheet.dataset.image=id
 }
-function message({id,text,author,at,image},animate){
+function textBubble(id,text,author){
+  const bubble=element('button','bubble',text)
+  bubble.dataset.id=id
+  if(author==='ai')bubble.dataset.ai='yes'
+  bubble.title='复制或用系统声音朗读'
+  bubble.setAttribute('aria-haspopup','dialog')
+  let hold
+  function menu(){
+    clearTimeout(hold)
+    if(bubble.isConnected && !sheet.open && !document.hidden)actionFor(bubble)
+  }
+  bubble.onclick=menu
+  bubble.oncontextmenu=e=>{e.preventDefault();menu()}
+  bubble.onpointerdown=e=>{
+    if(e.pointerType==='mouse' || !e.isPrimary)return
+    hold=setTimeout(menu,500)
+    bubble.onpointermove=move=>{
+      if(Math.hypot(move.clientX-e.clientX,move.clientY-e.clientY)>9)clearTimeout(hold)
+    }
+  }
+  bubble.onpointerup=bubble.onpointercancel=bubble.onpointerleave=()=>clearTimeout(hold)
+  return bubble
+}
+function voiceBubble(content,id,text){
+  const controls=element('div','voiceControls')
+  const play=button('',togglePlay,null,'bubble voiceClip')
+  const toggle=button('看文字',()=>expand(transcript.hidden),null,'showText')
+  const transcript=textBubble(id,text,'ai')
+  transcript.id='transcript-'+id
+  transcript.classList.add('transcript')
+  transcript.hidden=true
+  toggle.setAttribute('aria-controls',transcript.id)
+  toggle.setAttribute('aria-expanded','false')
+  play.setAttribute('aria-live','polite')
+  controls.append(play,toggle)
+  content.append(controls,transcript)
+  let seconds=''
+  function expand(show){
+    const follow=bottom()
+    if(!show && playing?.btn===transcript)stopReading()
+    transcript.hidden=!show
+    toggle.setAttribute('aria-expanded',String(show))
+    toggle.textContent=show?'收起':'看文字'
+    if(follow)scrollDown()
+    else updateLatest()
+  }
+  function state(value){
+    play.dataset.state=value
+    const [symbol,label,description]={
+      idle:['Volume2',seconds||'播放','播放分身语音'+seconds],
+      loading:['LoaderCircle','合成中 · 停止','正在合成，点击停止'],
+      playing:['Square','停止 '+seconds,'停止播放分身语音'],
+      error:['RotateCcw','播放失败，重试','播放失败，重试分身语音']
+    }[value]
+    play.replaceChildren(icon(symbol),label)
+    play.setAttribute('aria-label',description)
+  }
+  async function togglePlay(){
+    if(recording)return notice('请先结束语音输入')
+    const same=playing?.btn===play
+    stopReading()
+    if(same || !session || document.hidden)return
+    const current=playing={btn:play,reset:()=>state('idle')}
+    state('loading')
+    try{
+      await voice.play(id,duration=>{
+        if(playing!==current)return
+        seconds=Number.isFinite(duration)&&duration>0?Math.ceil(duration)+'秒':''
+        state('playing')
+      })
+      if(playing===current)stopReading()
+    }catch(e){
+      if(playing!==current)return
+      if(e.status===401)return lock('配对已失效，请使用新配对码重新进入。')
+      playing=null
+      state('error')
+      expand(true)
+    }
+  }
+  state('idle')
+}
+function message({id,text,author,at,image,voice:isVoice},animate){
   const own=author===session, row=element('article','row'+(own?' me':'')+(animate?' new':''))
   row.dataset.id=id
   row.dataset.at=at
@@ -356,15 +418,8 @@ function message({id,text,author,at,image},animate){
     photo.onclick=()=>viewPhoto(img.src,id,own)
     content.append(photo)
   }else if(text==='图片已删除') content.append(element('p','deleted',text))
-  else {
-    const bubble=element('button','bubble',text)
-    bubble.dataset.id=id
-    if(author==='ai')bubble.dataset.ai='yes'
-    bubble.title='点按朗读或复制'
-    bubble.onclick=()=>actionFor(bubble)
-    bubble.oncontextmenu=e=>{e.preventDefault();actionFor(bubble)}
-    content.append(bubble)
-  }
+  else if(!demo && voice && author==='ai' && isVoice===true)voiceBubble(content,id,text)
+  else content.append(textBubble(id,text,author))
   row.setAttribute('aria-label',names[author])
   row.append(time,avatar(author),content)
   return row
@@ -419,10 +474,6 @@ async function refresh(){
       chat.append(...batch)
       markTimes()
       if(!follow) $('latest').lastElementChild.textContent='有新消息'
-      if(synced && autoRead && !document.hidden){
-        const i=items.map(m=>m.author==='ai').lastIndexOf(true)
-        if(i!==-1) read(batch[i].querySelector('.bubble'))
-      }
       if(synced && data.hasMore && items.length>=40) delay=0
     }
     data.removedImages?.forEach(removed)
@@ -664,7 +715,6 @@ function settings(){
   }
   open('聊天设置',members,size,button('家庭记忆',()=>memories(),'NotebookPen','option'),
     element('p','',demo?'模拟对话使用预设回复。消息和照片只在本页显示，刷新后重置。':'群消息、照片和记忆由家人共享。仅文字、近期话题类别和相关记忆用于生成回复，照片不发给 AI。重要安排请与本人确认。'),
-    element('p','',speech.tts?'点择好的消息播放合成的分身语音。':'点消息可选择用系统声音朗读。'),
     button(demo?'重置演示':'退出本设备',confirmLogout,'LogOut','cancel danger'))
 }
 $('more').onclick=settings
@@ -686,7 +736,7 @@ function lock(msg=''){
   syncing=paging=synced=pending=refreshAgain=false
   first=last=0
   current=null
-  setRead(false)
+  stopReading()
   speech={}
   stopMic()
   tray(false)
@@ -712,6 +762,7 @@ function lock(msg=''){
 }
 function enter({me}){
   if(!['dad','mom'].includes(me)) throw new Error('配对信息无效，请重新进入')
+  stopReading()
   session=me
   const token=generation
   voice?.status().then(result=>{
