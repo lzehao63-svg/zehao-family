@@ -2,11 +2,10 @@ import { demoReply, topicFor } from './replies.mjs'
 
 const $ = id => document.getElementById(id)
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-const family = document.documentElement.dataset.site === 'family'
 const sheet = $('sheet'), panel = $('panel'), chat = $('chat'), input = $('text'), main = $('main')
 const synth = window.speechSynthesis
-let autoRead = false, playing, current, recording, timer, session = false, locked = false
-let topic = '', turn = 0, failed, closeTimer
+let autoRead = false, playing, current, recording, timer
+let topic = '', turn = 0, closeTimer
 
 function element(tag, cls = '', text = '') {
   const el = document.createElement(tag)
@@ -63,12 +62,11 @@ function open(title,...elements) {
   $('heading').textContent = title
   panel.replaceChildren(...elements)
   if (!sheet.open) sheet.showModal()
-  $('close').hidden = locked
-  if (locked) panel.querySelector('input')?.focus({preventScroll:true})
-  else $('close').focus({preventScroll:true})
+  sheet.scrollTop=0
+  $('close').focus({preventScroll:true})
 }
 function close() {
-  if (locked || !sheet.open) return
+  if (!sheet.open) return
   sheet.classList.add('leaving')
   closeTimer = setTimeout(()=>{
     sheet.close()
@@ -193,7 +191,7 @@ function showChat(on) {
 }
 function render(kind,text) {
   const row=element('article','row '+kind)
-  row.setAttribute('aria-label',kind==='me'?'我':kind==='error'?'提示':'择好 AI 分身')
+  row.setAttribute('aria-label',kind==='me'?'我':'择好 AI 分身')
   if (kind!=='me') {
     const img=element('img')
     img.src='./media/icon.png'
@@ -206,75 +204,43 @@ function render(kind,text) {
     controls.append(reader)
   }
   if(kind==='wait') {
-    if (family) bubble.textContent='思考中'
     bubble.setAttribute('aria-label','正在回复')
     bubble.append(element('b'),element('b'),element('b'))
   }
   body.append(bubble)
-  if(kind==='reply'||kind==='error')body.append(controls)
+  if(kind==='reply')body.append(controls)
   row.append(body)
   chat.append(row)
   return row
 }
-async function api(path,data,signal) {
-  if (!family) throw new Error('演示版无法联网聊天')
-  const response=await fetch('./api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
-    credentials:'same-origin',cache:'no-store',redirect:'error',body:JSON.stringify(data),signal})
-  const result=await response.json()
-  if (!response.ok) throw Object.assign(new Error(result.error || '暂时没连上，请稍后再试'),{status:response.status})
-  return result
-}
-async function send(text,retry=false) {
-  if (current || recording || locked || !text.trim()) return
-  if (family && !session) return login()
-  if (failed) {failed.remove();failed=null}
-  const task=new AbortController()
-  current=task
+async function send(text) {
+  if (current || recording || !text.trim()) return
+  const task = {}
+  current = task
   stopReading()
   notice()
-  if(!retry) input.value=''
+  input.value=''
   updateInput()
-  if (chat.hidden) await change(()=>showChat(true))
-  if(current!==task) return
-  if(!retry) render('me',text)
+  if (chat.hidden) await change(()=>{if(current===task) showChat(true)})
+  if (current!==task) return
+  render('me',text)
   const wait=render('wait','')
   scrollDown(false)
-  const timeout=setTimeout(()=>task.abort('timeout'),52000)
-  try {
-    let reply
-    if (family) reply=(await api('chat',{text,topic},task.signal)).reply
-    else {
-      await new Promise(resolve=>setTimeout(resolve,520))
-      reply=demoReply(text,topic,turn)
-    }
-    if (current!==task) return
-    if (!reply?.trim()) throw new Error('没收到完整回复，请重试')
+  task.timer=setTimeout(()=>{
+    if(current!==task) return
+    current=null
     wait.remove()
-    const row=render('reply',reply)
-    if (/想你|想他|想儿子|挂念|想择好|转告|转达|带个话|打电话|不回消息|回家|回来/.test(text) || /问问他本人|给他发微信/.test(reply)) {
-      row.querySelector('.controls').append(button('写给择好',()=>draft(text),'NotebookPen'))
-    }
+    const reply=demoReply(text,topic,turn)
     topic=topicFor(text,topic)
     turn++
-    if(autoRead)read(reply,row.querySelector('button'))
-  } catch(err) {
-    if(current!==task) return
-    wait.remove()
-    const error=task.signal.aborted?'回复超时，请稍后再试':err.status?err.message:'没连上家用服务，检查一下网络再试'
-    failed=render('error',error)
-    failed.querySelector('.controls').append(button('再试一次',()=>send(text,true),'RotateCcw'))
-    if(err.status===401){session=false;login()}
-  } finally {
-    clearTimeout(timeout)
-    if (current===task) {
-      current=null
-      updateInput()
-      scrollDown()
-    }
-  }
+    const row=render('reply',reply)
+    updateInput()
+    scrollDown()
+    if(autoRead) read(reply,row.querySelector('button'))
+  },520)
 }
 function cancel() {
-  current?.abort()
+  clearTimeout(current?.timer)
   current=null
   chat.querySelector('.wait')?.remove()
   updateInput()
@@ -298,81 +264,33 @@ function reset() {
   updateInput()
   topic=''
   turn=0
-  failed=null
   return change(()=>{chat.replaceChildren();showChat(false)})
 }
 function confirmReset(){
   open('清空这次聊天？',element('p','','聊天内容和还没发送的文字都会清空，清空后无法恢复。'),
     button('清空聊天',()=>{close();reset()},'Trash2','danger primary'),button('取消',close,null,'cancel'))
 }
-function draft(text=''){
-  const note=element('textarea')
-  note.rows=4
-  note.maxLength=600
-  note.setAttribute('aria-label','写给择好的话，最多 600 个字')
-  note.placeholder='把想跟择好说的话写在这里'
-  note.value=/想你|想他|想儿子|挂念|想择好/.test(text)?'择好，有点想你了。你有空的时候给家里打个电话吧。':text
-  const tip=element('p','','这里只帮你写，复制后要自己去微信粘贴、发送。关掉窗口就会清空草稿。')
-  tip.setAttribute('role','status')
-  const copy=button('复制到剪贴板',async()=>{
-    if(!note.value.trim()){tip.textContent='先写点想说的话吧';note.focus();return}
-    try {
-      await navigator.clipboard.writeText(note.value.trim())
-      tip.textContent='已复制。打开微信，找到择好，长按输入框粘贴后发送。'
-    }catch{note.focus();note.select();tip.textContent='自动复制不了，选中文字后点复制，再去微信粘贴。'}
-  },'Copy','primary')
-  open('写给择好',note,tip,copy)
-}
 function settings(){
   if(recording){stopMic();notice()}
-  const size=button('大字模式',()=>{document.body.classList.toggle('large');settings();updateInput()},'Type','option')
-  size.append(element('span','',document.body.classList.contains('large')?'已开启':'已关闭'))
-  const children=[size,button('写给择好',()=>draft(),'NotebookPen','option')]
+  const state=element('span')
+  const size=button('大字模式',()=>{
+    document.body.classList.toggle('large')
+    updateSize()
+    updateInput()
+  },'Type','option')
+  function updateSize(){
+    const large=document.body.classList.contains('large')
+    size.setAttribute('aria-pressed',String(large))
+    state.textContent=large?'已开启':'已关闭'
+  }
+  size.append(state)
+  updateSize()
+  const children=[size]
   if(!chat.hidden || input.value) children.push(button('清空聊天',confirmReset,'Trash2','option danger'))
-  const info=family?'择好的 AI 分身，无法转达消息。当前这条消息和话题类别会发给 DeepSeek，页面刷新后本页记录清空。':'这里是择好的 AI 分身演示。回复是预先写好的，择好本人收不到消息。刷新页面就会清空聊天。'
-  children.push(element('p','',info),element('p','','插画头像和设备朗读都由系统生成。要找择好本人，请直接打电话或发微信。'))
-  if (family) children.push(button('退出家用版',logout,'LogOut','cancel'))
+  children.push(element('p','','这是公开演示，和家庭群不互通。消息只在本页显示，刷新就会清空。'))
   open('聊天设置',...children)
 }
 $('more').onclick=settings
-function login() {
-  locked=true
-  const form=element('form'),code=element('input'),label=element('label','','家人口令')
-  code.type='password'
-  code.id='passcode'
-  label.htmlFor=code.id
-  code.autocomplete='current-password'
-  code.required=true
-  code.maxLength=128
-  const error=element('div','warning')
-  error.setAttribute('role','alert')
-  const submit=element('button','primary','进入聊天')
-  form.append(label,code,error,submit)
-  form.onsubmit=async e=>{
-    e.preventDefault()
-    if(submit.disabled)return
-    submit.disabled=true
-    error.textContent=''
-    try {
-      await api('login',{code:code.value})
-      session=true;locked=false;close()
-    } catch(err) {error.textContent=err.status?err.message:'暂时无法连接家用服务'}
-    finally {code.value='';submit.disabled=false}
-  }
-  open('择好 · 家用版',element('p','','这里由 AI 分身回复。发送时，本条文字和话题类别将交给 DeepSeek 处理。请勿输入密码、银行卡号或其他隐私。'),form)
-}
-async function logout() {
-  session=false
-  setRead(false)
-  const ending=api('logout',{}).catch(()=>null)
-  await reset()
-  login()
-  if(!await ending) panel.prepend(element('p','warning','网络异常，当前页面已锁定。请关闭页面后清除网站数据。'))
-}
-if (family) {
-  $('status').textContent='家用版 · DeepSeek 思考模式 · AI 回复'
-  login()
-}
 window.addEventListener('pagehide',()=>{
   clearTimeout(closeTimer)
   sheet.close()
@@ -386,8 +304,6 @@ window.addEventListener('pagehide',()=>{
   updateInput()
   topic=''
   turn=0
-  failed=null
   showChat(false)
 })
-window.addEventListener('pageshow',e=>{if(e.persisted && family){session=false;login()}})
 updateInput()

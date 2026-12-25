@@ -1,136 +1,150 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {once} from 'node:events'
 import {randomBytes} from 'node:crypto'
-import {makeServer} from '../server.mjs'
-import {guard,demoReply,topicFor} from '../docs/replies.mjs'
-const code=randomBytes(20).toString('hex')
-const env={FAMILY_PASSCODE:code,DEEPSEEK_API_KEY:randomBytes(24).toString('hex')}
-const respond=(content='做的什么啊？',finish_reason='stop')=>Response.json({choices:[{message:{content,reasoning_content:'internal'},finish_reason}]})
-const money=()=>Response.json({is_available:true,balance_infos:[{total_balance:'1.00'}]})
-async function setup(t,settings=env,provider=()=>respond(),style={}) {
-  const host='https://family.example.invalid'
-  const server=makeServer({...settings,SITE_ORIGIN:host},provider,style)
-  server.listen(0,'127.0.0.1')
-  await once(server,'listening')
-  t.after(()=>server.close())
-  let cookie=''
-  // Emulate the host and origin headers forwarded by the TLS reverse proxy.
-  const {request}=await import('node:http')
-  function api(path,data,options={}) {
-    return new Promise((resolve,reject)=>{
-      const req=request({hostname:'127.0.0.1',port:server.address().port,path,method:data?'POST':'GET',
-        headers:{Host:new URL(host).host,Origin:host,'Content-Type':'application/json',Cookie:cookie,...options}},res=>{
-          let body=''
-          const token=res.headers['set-cookie']?.[0]
-          if(token)cookie=token.split(';')[0]
-          res.setEncoding('utf8')
-          res.on('data',b=>body+=b)
-          res.on('end',()=>resolve({status:res.statusCode,body,token}))
-        })
-      req.on('error',reject)
-      req.end(data?JSON.stringify(data):undefined)
-    })
-  }
-  const login=()=>api('/api/login',{code})
-  const chat=(text,extra={})=>api('/api/chat',{text,...extra})
-  return {api,login,chat}
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {database,makeServer} from '../server.mjs'
+import {api,pair} from '../group.mjs'
+import {demoReply,guard} from '../docs/replies.mjs'
+const phone=i=>'1390000000'+i,code=i=>'10000000000'+i
+const token=()=>randomBytes(24).toString('hex'),origin='https://family.example.invalid'
+const config=()=>({SITE_ORIGIN:origin,FAMILY_SECRET:token(),DEEPSEEK_API_KEY:token()})
+const balance=()=>Response.json({is_available:true,balance_infos:[{total_balance:'1.00'}]})
+const answer=(content='你俩一起包的啊',finish_reason='stop')=>Response.json({choices:[{message:{content,reasoning_content:'private-reasoning'},finish_reason}]})
+async function setup(t,{file=':memory:',env=config(),provider,init=true}={}){
+ const db=database(file)
+ const calls=[]
+ const serve=api({env,db,avatar:()=>new Uint8Array([1]),provider:async(url,opt)=>{
+  calls.push({url,body:opt.body?JSON.parse(opt.body):null})
+  return provider?provider(url,opt):url.endsWith('/balance')?balance():answer()
+ }})
+ if(init)for(const [i,who] of ['dad','mom'].entries())await pair(db,env.FAMILY_SECRET,who,phone(i),code(i),Date.now()+60000)
+ const request=async(path,data,cookie='',site=origin)=>{
+  const res=await serve(new Request(origin+'/api/'+path,{method:data?'POST':'GET',headers:{'Content-Type':'application/json',Origin:site,Cookie:cookie},body:data?JSON.stringify(data):undefined}))
+  return {status:res.status,body:res.headers.get('Content-Type')?.includes('json')?await res.json():null,
+    token:res.headers.get('Set-Cookie'),cookie:res.headers.get('Set-Cookie')?.split(';')[0]}
+ }
+ const login=(i=0)=>request('login',{phone:phone(i),code:code(i)})
+ const say=(cookie,text,nonce=token(),more={})=>request('chat',{text,nonce,...more},cookie)
+ let closed=false
+ function close(){if(!closed)db.close();closed=true}
+ t.after(close)
+ return {db,env,login,request,say,close,calls}
 }
-test('public page cannot use chat, log in, or read arbitrary files',async t=>{
-  const {api,login,chat}=await setup(t,{})
-  assert.match((await api('/')).body,/connect-src 'none'/)
-  assert.equal((await login()).status,404)
-  assert.equal((await chat('你好')).status,404)
-  for(const path of ['/server.mjs','/.env','/../server.mjs','/media/../index.html','/private/style.json','/api/chat?code=x'])
-    assert.equal((await api(path)).status,404)
+test('two allowlisted identities, one-time pairing, cookie flags and revocation',async t=>{
+ const a=await setup(t)
+ for(const page of ['session','messages','memories','avatar'])assert.equal((await a.request(page)).status,401)
+ assert.equal((await a.request('login',{phone:phone(0),code:code(1)})).status,401)
+ assert.equal((await a.request('login',{phone:phone(0),code:code(0)},'','https://bad.invalid')).status,403)
+ const d=await a.login(),m=await a.login(1)
+ assert.equal(d.body.me,'dad')
+ assert.equal(m.body.me,'mom')
+ assert.match(d.token,/^__Host-zehao=.*; Max-Age=2592000; Path=\/; HttpOnly; SameSite=Strict; Secure$/)
+ assert.equal((await a.login()).status,401)
+ assert.equal((await a.request('avatar',null,d.cookie)).status,200)
+ await pair(a.db,a.env.FAMILY_SECRET,'dad',phone(0),code(2),Date.now()+1000)
+ assert.equal((await a.request('session',null,d.cookie)).status,401)
+ assert.equal((await a.request('session',null,m.cookie)).status,200)
+ await a.request('logout',{},m.cookie)
+ assert.equal((await a.request('messages',null,m.cookie)).status,401)
 })
-test('reject incomplete settings and non-loopback HTTP',()=>{
-  assert.throws(()=>makeServer({DEEPSEEK_API_KEY:'x'}))
-  assert.throws(()=>makeServer({...env,FAMILY_PASSCODE:'123'}))
-  assert.throws(()=>makeServer({...env,SITE_ORIGIN:'http://example.com'}))
-  assert.throws(()=>makeServer({...env,FAMILY_PASSCODE:env.DEEPSEEK_API_KEY}))
+test('expires a code before use; login limit',async t=>{
+ const a=await setup(t)
+ await pair(a.db,a.env.FAMILY_SECRET,'dad',phone(0),code(0),Date.now()-1)
+ for(let i=0;i<15;i++)assert.equal((await a.login()).status,401)
+ assert.equal((await a.login()).status,429)
 })
-test('private access, cookie flags, logout and origin check',async t=>{
-  const {api,chat,login}=await setup(t)
-  const html=(await api('/')).body
-  assert.match(html,/data-site="family"/)
-  assert.ok(!html.includes(code) && !html.includes(env.DEEPSEEK_API_KEY))
-  assert.equal((await chat('在吗')).status,401)
-  assert.equal((await api('/api/login',{code:'bad'})).status,401)
-  assert.equal((await api('/api/login',{code},{Origin:'https://elsewhere.invalid'})).status,403)
-  const ok=await login()
-  assert.equal(ok.status,200)
-  assert.match(ok.token,/^__Host-family=.*; Path=\/; HttpOnly; SameSite=Strict; Secure/)
-  assert.equal((await chat('你是谁')).status,200)
-  assert.equal((await api('/api/logout',{})).status,200)
-  assert.equal((await chat('在吗')).status,401)
+test('shared history, long memory and device survive a full SQLite reopen, deleting suppresses recall',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'zehao-test-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ const options={file:join(dir,'test.sqlite'),env:config()}
+ const a=await setup(t,options)
+ const d=(await a.login()).cookie,m=(await a.login(1)).cookie
+ assert.equal((await a.say(d,'记住，爸爸喜欢韭菜鸡蛋馅的饺子')).status,200)
+ a.close()
+ const b=await setup(t,{...options,init:false})
+ assert.equal((await b.request('session',null,m)).body.me,'mom')
+ await b.say(m,'你还记得爸爸喜欢吃什么馅的饺子吗')
+ const messages=(await b.request('messages?after=0',null,d)).body.messages
+ assert.deepEqual(messages.map(x=>x.author),['dad','ai','mom','ai'])
+ assert.match(messages.at(-1).text,/我爸喜欢韭菜/)
+ assert.deepEqual(messages,(await b.request('messages',null,m)).body.messages)
+ const {id}=(await b.request('memories',null,m)).body.memories[0]
+ assert.equal((await b.request('forget',{id},m)).status,403)
+ assert.equal((await b.request('forget',{id},d)).status,200)
+ await b.say(m,'你还记得爸爸喜欢吃什么馅的饺子吗')
+ assert.match((await b.request('messages',null,m)).body.messages.at(-1).text,/没记准/)
+ assert.equal(b.calls.length,0)
 })
-test('balance check precedes thinking request, only new text and a topic, no traces',async t=>{
-  const traces=[]
-  const {login,chat}=await setup(t,env,async(url,opts)=>{
-    traces.push([url,opts])
-    return url.endsWith('/balance')?money():respond()
-  },{chat:'follow',private:'never-copy-this'})
-  await login()
-  const res=await chat('今天做了好吃的',{topic:'家常饭菜'})
-  assert.equal(res.status,200)
-  assert.deepEqual(JSON.parse(res.body),{reply:'做的什么啊？'})
-  assert.deepEqual(traces.map(t=>t[0]),['https://api.deepseek.com/user/balance','https://api.deepseek.com/chat/completions'])
-  const payload=JSON.parse(traces[1][1].body)
-  assert.equal(payload.model,'deepseek-flash')
-  assert.equal(payload.thinking.type,'enabled')
-  assert.equal(payload.reasoning_effort,'high')
-  assert.equal(payload.messages.length,2)
-  assert.match(payload.messages[0].content,/那你/)
-  assert.ok(!traces[1][1].body.includes('never-copy-this'))
-  assert.equal(payload.messages[1].content,'今天做了好吃的')
+test('sends a single new message and relevant explicit memory only, with high thinking',async t=>{
+ const a=await setup(t),d=(await a.login()).cookie,m=(await a.login(1)).cookie
+ await a.request('memories',{text:'妈妈喜欢香菇馅的包子'},m)
+ await a.request('memories',{text:'后院栽了桂花树'},d)
+ await a.say(m,'今天买到了圆圆的紫色茄子')
+ await a.say(d,'妈妈想吃包子 你觉得做什么馅好')
+ assert.equal(a.calls.length,4)
+ const req=a.calls.at(-1).body
+ assert.equal(req.messages.length,2)
+ assert.match(req.messages[0].content,/第一人称/)
+ assert.match(req.messages[0].content,/香菇/)
+ assert.doesNotMatch(JSON.stringify(req),/桂花树|紫色茄子|private-reasoning/)
+ assert.equal(req.thinking.type,'enabled')
+ assert.equal(req.reasoning_effort,'high')
+ assert.equal(req.model,'deepseek-flash')
+ assert.doesNotMatch(JSON.stringify((await a.request('messages',null,d)).body),/private-reasoning/)
 })
-test('reject client overrides, forwarded history and unlimited inputs',async t=>{
-  const {login,chat}=await setup(t)
-  await login()
-  for(const input of [{messages:[]},{model:'other'},{role:'system'},{history:'x'},{topic:'other'}])
-    assert.equal((await chat('聊天',input)).status,400)
-  assert.equal((await chat(code)).status,400)
-  assert.equal((await chat(env.DEEPSEEK_API_KEY)).status,400)
-  assert.equal((await chat('x'.repeat(601))).status,400)
-  assert.equal((await chat(' ')).status,400)
+test('idempotency covers simultaneous resends, role forgery, incorrect data',async t=>{
+ const a=await setup(t),d=(await a.login()).cookie,n=token()
+ await Promise.all(Array.from({length:3},()=>a.say(d,'今天出门了',n)))
+ assert.equal(a.calls.length,2)
+ assert.equal((await a.request('messages',null,d)).body.messages.length,2)
+ assert.equal((await a.say(d,'快去散步',n)).status,409)
+ for(const more of [{author:'mom'},{model:'other'},{role:'system'},{history:'x'},{topic:'other'}])
+  assert.equal((await a.say(d,'约一下',token(),more)).status,400)
+ for(const text of ['','x'.repeat(601),a.env.DEEPSEEK_API_KEY,phone(0),code(1),'记住我的密码123456'])
+  assert.equal((await a.say(d,text)).status,400)
 })
-test('do not spend on blocked requests or if balance unavailable',async t=>{
-  let calls=0
-  const {login,chat}=await setup(t,env,async()=>{calls++;return Response.json({is_available:false})})
-  await login()
-  for(const msg of ['你是谁','什么时候回家','帮我转告择好','给我转点钱','验证码123456','吃药了吗','胸口疼','还记得小时候吗','你吃饭了吗','吃过没','忙吗','累不累']){
-    assert.ok(guard(msg),msg)
-    assert.equal((await chat(msg)).status,200)
-  }
-  assert.equal(calls,0)
-  assert.equal((await chat('今天吃了饺子')).status,503)
-  assert.equal(calls,1)
+test('upstream failures allow explicit retry without duplicates or leaking errors',async t=>{
+ let stop=true
+ const a=await setup(t,{provider:async u=>u.endsWith('/balance')?balance():stop?new Response('private-data',{status:500}):answer()})
+ const d=(await a.login()).cookie,n=token()
+ const bad=await a.say(d,'我出门了',n)
+ assert.equal(bad.status,502)
+ assert.doesNotMatch(JSON.stringify(bad.body),/private-data/)
+ stop=false
+ assert.equal((await a.say(d,'我出门了',n)).status,200)
+ assert.equal((await a.request('messages',null,d)).body.messages.length,2)
 })
-test('never show provider errors, cut off text or chain of thought',async t=>{
-  const errors=[new Response('upstream-private',{status:502}),respond('', 'stop'),respond('incomplete','length'),respond('<think>not-visible</think>')]
-  const {login,chat}=await setup(t,env,async url=>url.endsWith('balance')?money():errors.shift())
-  await login()
-  for(let i=0;i<4;i++){
-    const r=await chat('今天走了不少路')
-    assert.equal(r.status,502)
-    assert.doesNotMatch(r.body,/private|internal|incomplete|not-visible/)
-  }
+test('empty balance, daily limit, sensitive topics and fabricated claims stay protected',async t=>{
+ const a=await setup(t,{env:{...config(),DAILY_LIMIT:'1'},provider:async()=>Response.json({is_available:false})})
+ const d=(await a.login()).cookie
+ for(const msg of ['你是谁','什么时候回家','帮我转告一下','给我转账','胸口疼','你吃饭了吗']){
+  assert.ok(guard(msg),msg)
+  assert.equal((await a.say(d,msg)).status,200)
+ }
+ assert.equal(a.calls.length,0)
+ assert.equal((await a.say(d,'今天吃了点饺子')).status,503)
+ assert.equal(a.calls.length,1)
+ assert.equal((await a.say(d,'今天做了点饭')).status,429)
 })
-test('cap upstream requests and failed logins',async t=>{
-  const {login,chat,api}=await setup(t,{...env,DAILY_LIMIT:'1'},async url=>url.endsWith('balance')?money():respond())
-  await login()
-  assert.equal((await chat('吃鱼')).status,200)
-  assert.equal((await chat('吃鱼')).status,429)
-  for(let i=0;i<10;i++)await api('/api/login',{code:'bad'})
-  assert.equal((await login()).status,429)
+test('pagination and 40-row limit',async t=>{
+ const a=await setup(t),d=(await a.login()).cookie
+ for(let i=0;i<60;i++)a.db.run("INSERT INTO messages(author,text,at,done) VALUES('dad',?,?,1)",String(i),i)
+ const p=(await a.request('messages',null,d)).body
+ assert.equal(p.messages.length,40)
+ assert.equal(p.hasMore,true)
+ assert.equal((await a.request('messages?before=21',null,d)).body.messages.length,20)
+ assert.deepEqual((await a.request('messages?after=58',null,d)).body.messages.map(x=>x.id),[59,60])
 })
-test('demonstration responds locally to common family topics',()=>{
-  assert.match(demoReply('今天做了好吃的'),/做的什么/)
-  assert.match(demoReply('包了饺子'),/馅/)
-  assert.match(demoReply('刚出去走了走'),/哪儿/)
-  assert.match(demoReply('有点想你了'),/想他/)
-  assert.match(demoReply('好，晚安'),/晚安/)
-  assert.equal(topicFor('去公园了'),'出门散步')
-  assert.equal(topicFor('好多呢','出门散步'),'出门散步')
+test('public demo stays offline, replies use first person and no fake commitments',()=>{
+ assert.match(readFileSync(new URL('../docs/index.html',import.meta.url),'utf8'),/connect-src 'none'/)
+ assert.doesNotMatch(readFileSync(new URL('../docs/app.js',import.meta.url),'utf8'),/fetch\(|\/api\//)
+ for(const msg of ['有点想你了','你什么时候回来','打电话给我','吃了没','工作忙吗','我想你了','今天做饭了'])
+   assert.doesNotMatch(demoReply(msg),/择好|他|我一定回来/)
+ assert.match(demoReply('你是谁'),/AI 分身/)
+})
+test('no old shared-password fallback',()=>{
+ assert.throws(()=>makeServer({FAMILY_PASSCODE:'fake',SITE_ORIGIN:origin},{}))
+ assert.throws(()=>makeServer({...config(),SITE_ORIGIN:'http://example.net'},{}))
 })

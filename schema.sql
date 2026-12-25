@@ -1,0 +1,16 @@
+CREATE TABLE IF NOT EXISTS members (
+  who TEXT PRIMARY KEY CHECK(who IN ('dad','mom')),
+  challenge TEXT UNIQUE, until_ms INTEGER NOT NULL, session TEXT UNIQUE, expires INTEGER
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, author TEXT NOT NULL CHECK(author IN ('dad','mom','ai')),
+  text TEXT NOT NULL, at INTEGER NOT NULL, nonce TEXT, reply_to INTEGER UNIQUE,
+  lease INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(author,nonce)
+);
+CREATE INDEX IF NOT EXISTS processing ON messages(lease);
+CREATE TABLE IF NOT EXISTS memories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,author TEXT NOT NULL CHECK(author IN ('dad','mom')),
+  text TEXT NOT NULL,at INTEGER NOT NULL,UNIQUE(author,text)
+);
+CREATE TABLE IF NOT EXISTS limits (kind TEXT PRIMARY KEY, bucket INTEGER NOT NULL, n INTEGER NOT NULL);

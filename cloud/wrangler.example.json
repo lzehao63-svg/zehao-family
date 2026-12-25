@@ -1,0 +1,11 @@
+{
+  "name": "zehao-family-room",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {"directory":"./dist","binding":"ASSETS","run_worker_first":true},
+  "observability": {"enabled":false},
+  "preview_urls": false,
+  "vars": {"SITE_ORIGIN": "https://zehao-family-room.YOUR-SUBDOMAIN.workers.dev","DAILY_LIMIT":"80"},
+  "d1_databases": [{"binding":"DB","database_name":"zehao-family-room","database_id":"YOUR-D1-ID"}]
+}

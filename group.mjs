@@ -1,0 +1,167 @@
+import {createHash,createHmac,randomBytes} from 'node:crypto'
+import {completion,finishReply,direct,related,confidential,memorySafe,memoryText,writesMemory} from './persona.mjs'
+const safe=(status,message)=>Object.assign(new Error(message),{status,publicMessage:message})
+const day=86400000, hash=s=>createHash('sha256').update(s).digest('hex')
+const authError=()=>safe(401,'号码或配对码不匹配，或配对码已失效')
+const locked=()=>safe(401,'请重新配对')
+const ME = new Set(['dad','mom'])
+export function proof(secret,phone,code){
+  return createHmac('sha256',secret).update(phone+'|'+code).digest('hex')
+}
+export async function pair(db,secret,who,phone,code,until) {
+ if(!ME.has(who)||!/^1[3-9]\d{9}$/.test(phone)||!/^\d{12}$/.test(code))throw Error('配对配置无效')
+ await db.run('INSERT INTO members(who,challenge,until_ms) VALUES(?,?,?) ON CONFLICT(who) DO UPDATE SET challenge=excluded.challenge,until_ms=excluded.until_ms,session=NULL,expires=NULL',who,proof(secret,phone,code),until)
+}
+export const headers={
+ 'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
+ 'Content-Security-Policy':"frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+ 'Permissions-Policy':'camera=(), geolocation=(), microphone=(self)','Cross-Origin-Resource-Policy':'same-origin',
+ 'X-Frame-Options':'DENY','X-Robots-Tag':'noindex, noarchive'
+}
+const json=(o,status=200,cookie)=>new Response(JSON.stringify(o),{status,headers:{...headers,'Content-Type':'application/json; charset=utf-8',...(cookie?{'Set-Cookie':cookie}:{})}})
+async function read(req) {
+ if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get('content-type')||''))throw safe(415,'请求格式不正确')
+ if(!req.body || Number(req.headers.get('content-length'))>8192)throw safe(413,'消息太长，请分开发')
+ const stream=req.body.getReader(), decoder=new TextDecoder()
+ let size=0,str=''
+ while(true){
+  const {value,done}=await stream.read()
+  if(done)break
+  size+=value.length
+  if(size>8192){await stream.cancel();throw safe(413,'消息太长，请分开发')}
+  str+=decoder.decode(value,{stream:true})
+ }
+ try {
+  const obj=JSON.parse(str+decoder.decode())
+  if(obj && typeof obj==='object' && !Array.isArray(obj))return obj
+ }catch{}
+ throw safe(400,'消息格式不对')
+}
+async function limit(db,kind,period,max,now=Date.now()){
+ const row=await db.first('INSERT INTO limits(kind,bucket,n) VALUES(?,?,1) ON CONFLICT(kind) DO UPDATE SET bucket=excluded.bucket,n=CASE WHEN limits.bucket=excluded.bucket THEN limits.n+1 ELSE 1 END RETURNING n',kind,Math.floor(now/period))
+ if(row.n>max)throw safe(429,kind==='daily'?'今天的 AI 回复额度用完了，明天再试吧':'操作有点频繁，请稍后再试')
+}
+export async function generate(key,provider,payload) {
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),45000)
+ const call=async (route,body)=>{
+  const res=await provider('https://api.deepseek.com/'+route,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+   redirect:'error',signal:abort.signal,body:body?JSON.stringify(body):undefined})
+  if(res.status===402)throw safe(503,'家用服务余额不足')
+  if(res.status===429)throw safe(429,'服务有点忙，稍后再试')
+  if(!res.ok)throw safe(502,'模型服务暂时不可用')
+  return res.json()
+ }
+ try{
+  const balance=await call('user/balance')
+  if(balance.is_available!==true||!balance.balance_infos?.some(b=>Number(b.total_balance)>0))throw safe(503,'未确认可用余额，已暂停 AI 回复')
+  const out=await call('chat/completions',payload)
+  const choice=out.choices?.[0],reply=choice?.message?.content?.trim()
+  if(!reply || reply.length>680 || choice.finish_reason!=='stop' || /<\/?think|reasoning_content/i.test(reply))throw safe(502,'暂时没收到完整回复')
+  return finishReply(reply)
+ }finally{clearTimeout(timer)}
+}
+const memoryList=db=>db.all('SELECT id,author,text,at FROM memories ORDER BY id DESC LIMIT 200')
+async function remember(db,who,text){
+ if(!text||text.length>120 || !memorySafe(text))throw safe(400,'请只记普通家事，最多 120 字，不要包含隐私或密码')
+ const same=await db.first('SELECT id FROM memories WHERE author=? AND text=?',who,text)
+ if(same)return
+ const r=await db.first('INSERT OR IGNORE INTO memories(author,text,at) SELECT ?,?,? WHERE (SELECT count(*) FROM memories)<200 RETURNING id',who,text,Date.now())
+ if(!r)throw safe(409,'记忆已满或已存在，请查看群记忆')
+}
+async function chat(db,env,who,data,provider) {
+ if(typeof data.text!=='string'||!data.text.trim()||data.text.length>600||typeof data.nonce!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(data.nonce)||Object.keys(data).some(k=>!['text','nonce'].includes(k)))throw safe(400,'消息格式无效或超过 600 字')
+ const t=data.text.trim(),now=Date.now()
+ if(confidential(t)||t.includes(env.DEEPSEEK_API_KEY)||t.includes(env.FAMILY_SECRET))throw safe(400,'请不要把号码、配对码或密钥发进群')
+ if(writesMemory(t)&&(!memoryText(t)||memoryText(t).length>120||!memorySafe(memoryText(t))))throw safe(400,'请只记普通家事，最多 120 字，不要包含隐私或密码')
+ const existing=await db.first('SELECT id,text,done FROM messages WHERE author=? AND nonce=?',who,data.nonce)
+ if(existing && existing.text!==t)throw safe(409,'这条消息已变更，请重新发送')
+ if(existing?.done)return json({ok:true})
+ await limit(db,'chat-'+who,60000,14)
+ const slot=await db.first('INSERT INTO messages(author,text,at,nonce,lease) VALUES(?,?,?,?,?) ON CONFLICT(author,nonce) DO UPDATE SET lease=excluded.lease WHERE messages.done=0 AND messages.lease<? AND messages.text=excluded.text RETURNING id,lease',who,t,now,data.nonce,now+52000,now)
+ if(!slot)return json({ok:true})
+ try{
+  let answer=''
+  if(writesMemory(t)){
+    await remember(db,who,memoryText(t))
+    answer='好 我记住了'
+  }else{
+    const hits=related(t,who,await memoryList(db))
+    answer=direct(t,who,hits)
+    if(!answer){
+      await limit(db,'daily',day,Number(env.DAILY_LIMIT||80),now+8*3600000)
+      const recent=await db.all("SELECT author,text FROM messages WHERE id<? AND author!='ai' AND at>? ORDER BY id DESC LIMIT 5",slot.id,now-7200000)
+      answer=await generate(env.DEEPSEEK_API_KEY,provider,completion(t,who,recent,hits))
+    }
+  }
+  if(!answer)throw safe(502,'未获得完整回复')
+  await db.run("INSERT OR IGNORE INTO messages(author,text,at,reply_to,done) SELECT 'ai',?,?,id,1 FROM messages WHERE id=? AND lease=?",answer,Date.now(),slot.id,slot.lease)
+  await db.run('UPDATE messages SET done=1,lease=0 WHERE id=? AND lease=?',slot.id,slot.lease)
+  return json({ok:true})
+ }catch(e){
+  await db.run('UPDATE messages SET lease=0 WHERE id=? AND lease=?',slot.id,slot.lease)
+  throw e
+ }
+}
+export function api({db,env,avatar,provider=fetch}){
+ if(!env.DEEPSEEK_API_KEY||typeof env.FAMILY_SECRET!=='string'||env.FAMILY_SECRET.length<32||!Number.isSafeInteger(Number(env.DAILY_LIMIT||80))||Number(env.DAILY_LIMIT||80)<1||Number(env.DAILY_LIMIT||80)>500)throw Error('家庭服务未完成配置')
+ const site=new URL(env.SITE_ORIGIN),secure=site.protocol==='https:'
+ if((!secure&&!(site.protocol==='http:'&&site.hostname==='127.0.0.1'))||site.href!==site.origin+'/')throw Error('请配置独立 HTTPS 域名或本机回环地址')
+ const name=secure?'__Host-zehao':'zehaoLocal',attrs='; Path=/; HttpOnly; SameSite=Strict'+(secure?'; Secure':'')
+ return async req=>{
+  try{
+   const url=new URL(req.url),path=url.pathname,now=Date.now(),post=req.method==='POST'
+   if(url.origin!==site.origin || (post&&req.headers.get('origin')!==site.origin) || req.headers.get('sec-fetch-site')==='cross-site')throw safe(403,'请从家庭网址打开')
+   if(!post&&req.method!=='GET')throw safe(405,'请求方法不支持')
+   if(path==='/api/login' && post){
+    const {phone,code}=await read(req)
+    await limit(db,'login',300000,15)
+    if(typeof phone!=='string'||typeof code!=='string'||!/^1[3-9]\d{9}$/.test(phone)||!/^\d{12}$/.test(code))throw authError()
+    const token=randomBytes(32).toString('base64url')
+    const m=await db.first('UPDATE members SET challenge=NULL,until_ms=0,session=?,expires=? WHERE challenge=? AND until_ms>? RETURNING who',hash(token),now+30*day,proof(env.FAMILY_SECRET,phone,code),now)
+    if(!m) throw authError()
+    return json({me:m.who},200,name+'='+token+'; Max-Age=2592000'+attrs)
+   }
+   const token=(req.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(s=>s.startsWith(name+'='))?.slice(name.length+1)
+   if(!token)throw locked()
+   const person=await db.first('SELECT who FROM members WHERE session=? AND expires>?',hash(token),now)
+   if(!person)throw locked()
+   const who=person.who
+   if(!post){
+    if(path==='/api/session')return json({me:who})
+    if(path==='/api/avatar')return new Response(await avatar(),{headers:{...headers,'Content-Type':'image/png'}})
+    if(path==='/api/memories')return json({memories:await memoryList(db)})
+    if(path==='/api/messages'){
+     const after=url.searchParams.has('after'),before=url.searchParams.has('before')
+     const cursor=Number(url.searchParams.get(after?'after':'before')??0)
+     if((before&&after)||!Number.isSafeInteger(cursor)||cursor<0)throw safe(400,'无法读取该段聊天')
+     const history=after?'WHERE id>? ORDER BY id ASC':before?'WHERE id<? ORDER BY id DESC':'ORDER BY id DESC'
+     const rows=await db.all('SELECT id,text,at,author FROM messages '+history+' LIMIT 41',...(after||before?[cursor]:[]))
+     const messages=rows.slice(0,40)
+     const pending=!!await db.first('SELECT 1 AS active FROM messages WHERE lease>? LIMIT 1',now)
+     return json({messages:after?messages:messages.reverse(),hasMore:rows.length>40,pending})
+    }
+   }else{
+    const data=await read(req)
+    if(path==='/api/logout'){
+     await db.run('UPDATE members SET session=NULL,expires=NULL WHERE session=?',hash(token))
+     return json({ok:true},200,name+'=; Max-Age=0'+attrs)
+    }
+    if(path==='/api/chat')return await chat(db,env,who,data,provider)
+    if(path==='/api/memories'){
+     await limit(db,'memory-'+who,60000,15)
+     const t=typeof data.text==='string'?data.text.trim():''
+     if(t.includes(env.DEEPSEEK_API_KEY)||t.includes(env.FAMILY_SECRET))throw safe(400,'不要记录密钥')
+     await remember(db,who,t)
+     return json({ok:true})
+    }
+    if(path==='/api/forget'){
+     if(!Number.isSafeInteger(data.id))throw safe(400,'请选择一条记忆')
+     const deleted=await db.first('DELETE FROM memories WHERE id=? AND author=? RETURNING id',data.id,who)
+     if(!deleted)throw safe(403,'只能忘掉自己添加的记忆')
+     return json({ok:true})
+    }
+   }
+   throw safe(404,'没有这个功能')
+  }catch(e){return json({error:e.publicMessage||'服务暂时不可用，请稍后再试'},e.publicMessage?e.status:502)}
+ }
+}

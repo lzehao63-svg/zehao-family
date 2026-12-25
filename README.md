@@ -1,36 +1,42 @@
-# 择好 · AI 分身
+# 择好 · 我们一家
 
-[打开手机演示](https://lzehao63-svg.github.io/zehao-family/)
+[公开试聊](https://lzehao63-svg.github.io/zehao-family/) 只发布 docs 目录，使用预设回复，无法进入家庭群。合成插画不是真人照片。演示网页不提交消息，刷新后清空。
 
-演示版使用页面内的预设回复。聊天内容不会由网页发送给模型或存入浏览器历史。刷新即清空。复制草稿会写入系统剪贴板，请自行在微信发送。请勿在公开页输入隐私信息。
+家用版是独立的三人群。两个家人各自配对，服务器绑定身份，一人一个有效设备。另一个成员能看见群消息和家庭记忆。择好以第一人称聊天，界面常驻 AI 分身标识。AI 不接电话、不转账、不代替本人确认现实安排。
 
-页面提供大字模式、设备朗读和语音输入。离线中文语音是否可用取决于设备。没有离线识别时可自行使用系统键盘听写。
+## 登录和长期记忆
 
-插画是虚构形象。AI 无法代为联系本人或确认现实中的安排。重要的事请直接联系本人。
+- 配对需要预先登记的手机号和各自独立的 12 位随机码，有效期 24 小时，使用即失效。手机号码配合已知渠道单独交付的配对码用于身份校验。未接入运营商短信验证。不要把两份码发在同一个群，勿将 PIN 写入链接。
+- 登录凭据保存在 HttpOnly、SameSite=Strict Cookie 中，最长 30 天。HTTPS 站点额外设置 Secure。换设备需重新配对，退出、撤销或重置均会使旧设备失效。无开放注册。手机号、配对码和会话令牌不以明文写入数据库。
+- 两人能翻看同一份聊天。明确发“记住，爸爸喜欢韭菜馅饺子”或到设置里的“家庭记忆”添加。全家共用 200 条，每条至多 120 字，添加人有权忘掉。忘掉会移出主动召回，历史气泡仍然存在。
+- 服务端只发送当前一条新输入、发言者称呼、最近两小时最多五条消息的固定话题类别和至多三条相关的主动记忆给 DeepSeek。识别身份、查询记忆以及部分提醒在服务端本地处理。历史原文不作为上下文重发，连续追问时可能缺少细节。不要填写隐私、地址或敏感凭证。数据库保存群文本，托管者有权管理数据库，未提供端到端加密。
+- 模型为 deepseek-flash，开启高强度思考。每次调用前核对余额。每天最多 80 次模型请求，额度跨重启保存，按北京时间重置。重复请求按用户和随机消息编号去重。网络错误可能已产生费用。调用价格见 [DeepSeek 官方说明](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。
 
-界面图标来自 [Lucide](https://github.com/lucide-icons/lucide)，见[许可](docs/media/LUCIDE-LICENSE.txt)。人物表达的研究方法参考 [Nuwa Skill](https://github.com/alchaincyf/nuwa-skill)。仓库不包含个人聊天语料和研究档案。
+## 自托管
 
-## 在本机预览
+Node.js 24，内置 SQLite，无需安装应用依赖。先执行 `node --test tests/app.test.mjs`。使用受保护的进程管理器注入以下变量。别把实际值提交到 Git、页面、构建产物、日志或命令行。
 
-使用 Node.js 22 或更新版本。无第三方运行依赖。执行 `node server.mjs`，访问 http://127.0.0.1:8787/ 。未配置任何密钥时只提供演示。执行 `node --test tests/*.mjs` 跑离线测试。
+| 变量 | 含义 |
+|---|---|
+| DEEPSEEK_API_KEY | 独立模型密钥 |
+| FAMILY_SECRET | 随机生成的独立服务端秘密，至少 32 字符，请保存在密码管理器 |
+| FAMILY_DB | 持久化数据库的绝对路径，独立于仓库，仅服务账户可访问 |
+| SITE_ORIGIN | 实际家用 HTTPS 网址，不带路径。本机测试可用 http://127.0.0.1:8787 |
+| PORT、DAILY_LIMIT | 默认为 8787 和 80 |
 
-## 独立家用服务
+用 `node server.mjs` 启动。首次启动建表。服务只监听 127.0.0.1。外部使用时在同机配置 HTTPS 反向代理，保留 Host 和 Origin，并禁记请求正文和凭证。用相同的配置在服务端终端运行 `node server.mjs pair`，分别为 dad 和 mom 设置手机号并获取一次性配对码。只在可信终端操作。使用 SQLite 在线备份或在停机后备份整个数据目录，保护备份权限，定期验证恢复能力。
 
-GitHub Pages 只发布 main 分支的 /docs。请给家用版使用独立 HTTPS 域名。公开演示不请求后端，也没有解锁入口。
+## Cloudflare Workers 与 D1
 
-1. 在独立主机上把 server.mjs 和 docs 放在同一目录，使用普通系统用户、单进程运行。不要用静态服务器发布其他目录。
-2. 通过托管平台的服务端秘密配置或受保护的进程管理器注入 DEEPSEEK_API_KEY、FAMILY_PASSCODE。口令请用独立的随机长密码，支持 12 至 128 个字符。两者同时存在才启用。不要在前端、构建参数、链接、GitHub 或日志里放任何真实凭证。
-3. 将 SITE_ORIGIN 设为实际家庭网址的 HTTPS 来源，如 `https://family.example.org`，不带路径。PORT 默认 8787。Node 只监听回环地址。用同机 TLS 反向代理转到该端口，保留 Host、Origin 及 Cookie，不记录请求正文、Cookie 等敏感信息。使用 Caddy 时可改用自己的已解析域名并加载以下站点配置。
+仓库含独立的云端入口，和 Mac 版使用同一套身份、记忆和群聊逻辑，数据彼此独立。下面需要本人拥有 Workers 及 D1 权限。部署会把家用服务、后续收到的群内容交给托管方处理，先确认可以接受。不要上传本机数据库、照片或旧聊天。
 
-```caddy
-family.example.org {
-  reverse_proxy 127.0.0.1:8787
-}
-```
+1. 使用 Node.js 24 和 Wrangler 4，运行 `wrangler login` 并完成自己的账户授权。用 `wrangler d1 create zehao-family-room` 创建空库。
+2. 复制 cloud/wrangler.example.json 为 cloud/wrangler.json，填入新库 ID 和实际 SITE_ORIGIN。保持独立 HTTPS 域名、DB 绑定和 run_worker_first。执行 `node cloud/build.mjs`，构建仅含前端和插画的目录。
+3. 执行 `wrangler d1 execute DB --config cloud/wrangler.json --remote --file schema.sql` 建表。执行 `wrangler deploy --config cloud/wrangler.json` 发布应用。核对输出网址与配置一致。未配齐服务端秘密时业务接口拒绝服务。
+4. 通过 Workers 控制台的加密 Secret 配置独立的 DEEPSEEK_API_KEY 和 FAMILY_SECRET。后者为 32 至 128 位随机字母、数字、下划线或连字符，和 Mac 的本机配置分离。无须把旧凭证发给任何人。
+5. 在自己终端运行 `bash cloud/pair.sh`，按提示分开配对。手机号码与配对码在本机合成配对校验值，数据库仅收到校验值和有效期等必要字段。首次登录时手机将号码和配对码经 HTTPS 提交给家庭 Worker。重置某人的码会使当前设备退出。
+6. 两台手机各自实测登录、互见消息、记忆召回与撤销后再用于日常聊天。免费额度和大陆网络可达性须按实际情况核对。D1 有限期恢复机制不能代替独立备份，模型另计费。
 
-4. 启动命令为 `node server.mjs`。另一台设备打开 HTTPS 家庭网址，确认提示家人口令。先用错误口令验证拒绝，再用正确口令试聊并退出，确认刷新后仍需验证。请将家庭网址与家人口令分开告知家人。
-5. 未提供 STYLE_FILE 时使用默认通用提示。可选的外置 JSON 只支持 chat、help、emotion、close 选择固定语气 plain、follow、verify、listen、short。只用这些枚举值，勿传人物资料。公网服务不需要研究文件。
+详见 [Workers 限制](https://developers.cloudflare.com/workers/platform/limits/) 和 [D1 限制](https://developers.cloudflare.com/d1/platform/limits/)。家庭数据库和设备授权不会自动从 Mac 同步到云端。
 
-服务端在计算调用前检查[账户余额](https://api-docs.deepseek.com/zh-cn/api/get-user-balance/)，使用 [DeepSeek 思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/) 和 deepseek-flash。仅转发新输入和有限类别的上轮话题，附简短固定提示，不回传历史、思考过程或完整档案。模型可能出错，关键词筛查无法识别全部敏感信息。输入内容由 DeepSeek 按其服务条款处理。
-
-家用会话最长 12 小时。限制并发 2、每分钟 15 条聊天请求。DAILY_LIMIT 可选 1 至 500，默认 80，按北京时间自然日计。计数和授权只保存在单进程内，重启即清空，无法作为账单硬上限。上线前核对[单价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)和余额，按需在供应商侧另设限额。没有自动续费或充值功能。
+图标来自 [Lucide](https://github.com/lucide-icons/lucide)，见[许可](docs/media/LUCIDE-LICENSE.txt)。表达研究参考 [Nuwa Skill](https://github.com/alchaincyf/nuwa-skill) 和 [yourself-skill](https://github.com/notdog1998/yourself-skill)。仓库不含私人研究档案与原始语料。

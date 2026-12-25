@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-site="demo">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
@@ -8,8 +8,8 @@
   <meta name="robots" content="noindex,nofollow,noarchive">
   <meta name="theme-color" content="#e4f3ff">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="择好">
-  <title>择好 · AI 分身</title>
+  <meta name="apple-mobile-web-app-title" content="择好演示">
+  <title>择好 · AI 分身公开演示</title>
   <link rel="icon" href="./media/icon.png">
   <link rel="apple-touch-icon" href="./media/icon.png">
   <link rel="manifest" href="./app.webmanifest">
@@ -23,7 +23,7 @@
     <header>
       <div class="brand">
         <img id="mini" src="./media/icon.png" width="42" height="42" alt="" hidden>
-        <h1>择好</h1><span class="tag">AI 分身</span>
+        <h1>择好</h1><span class="tag">AI 分身 · 演示</span>
       </div>
       <nav aria-label="聊天工具">
         <button id="sound" aria-label="开启自动朗读" aria-pressed="false" title="自动朗读"><i data-icon="VolumeX"></i></button>
@@ -34,7 +34,7 @@
       <section id="intro" aria-labelledby="greeting">
         <div class="picture">
           <div class="disc"></div>
-          <img src="./media/zehao.webp" alt="挥手打招呼的择好插画" width="280" height="280" fetchpriority="high">
+          <img src="./media/zehao.webp" alt="择好 AI 分身头像" width="280" height="280" fetchpriority="high">
         </div>
         <h2 id="greeting">爸妈，今天过得怎么样？</h2>
         <div class="ideas" aria-label="选一句开始聊天">
@@ -49,12 +49,12 @@
       <button id="latest" aria-label="回到最新消息" hidden><i data-icon="ArrowDown"></i></button>
       <div id="notice" role="status" hidden></div>
       <form id="composer">
-        <textarea id="text" rows="1" maxlength="600" autocomplete="off" aria-label="输入消息，最多 600 个字" placeholder="和择好说说话…"></textarea>
+        <textarea id="text" rows="1" maxlength="600" autocomplete="off" aria-label="输入消息，最多 600 个字" placeholder="和我聊两句…"></textarea>
         <button type="button" class="action" id="mic" aria-label="语音输入"><i data-icon="Mic"></i></button>
         <button class="action" id="send" aria-label="发送" hidden><i data-icon="ArrowUp"></i></button>
         <button type="button" class="action" id="stop" aria-label="停止回复" hidden><i data-icon="Square"></i></button>
       </form>
-      <div id="status">演示模式 · 预设回复，聊天内容只在本页显示</div>
+      <div id="status">本页使用预设回复，请勿输入隐私信息</div>
     </footer>
   </div>
   <dialog id="sheet" aria-labelledby="heading">

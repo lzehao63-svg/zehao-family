@@ -8,3 +8,9 @@ node_modules/
 dist/
 private/
 secrets/
+.wrangler/
+.dev.vars*
+cloud/wrangler.json
+*.sqlite*
+*.db*
+*.local.sql
