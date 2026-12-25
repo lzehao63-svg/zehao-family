@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN" data-site="demo">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <meta name="theme-color" content="#e4f3ff">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="择好">
+  <title>择好 · AI 分身</title>
+  <link rel="icon" href="./media/icon.png">
+  <link rel="apple-touch-icon" href="./media/icon.png">
+  <link rel="manifest" href="./app.webmanifest">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="preload" as="image" href="./media/zehao.webp">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <div class="scenery" aria-hidden="true"></div>
+  <div id="app">
+    <header>
+      <div class="brand">
+        <img id="mini" src="./media/icon.png" width="42" height="42" alt="" hidden>
+        <h1>择好</h1><span class="tag">AI 分身</span>
+      </div>
+      <nav aria-label="聊天工具">
+        <button id="sound" aria-label="开启自动朗读" aria-pressed="false" title="自动朗读"><i data-icon="VolumeX"></i></button>
+        <button id="more" aria-label="更多设置" aria-haspopup="dialog" title="更多设置"><i data-icon="Ellipsis"></i></button>
+      </nav>
+    </header>
+    <main id="main" tabindex="-1">
+      <section id="intro" aria-labelledby="greeting">
+        <div class="picture">
+          <div class="disc"></div>
+          <img src="./media/zehao.webp" alt="挥手打招呼的择好插画" width="280" height="280" fetchpriority="high">
+        </div>
+        <h2 id="greeting">爸妈，今天过得怎么样？</h2>
+        <div class="ideas" aria-label="选一句开始聊天">
+          <button><i data-icon="CookingPot"></i>今天做了好吃的</button>
+          <button><i data-icon="Sprout"></i>刚出去走了走</button>
+          <button><i data-icon="Heart"></i>有点想你了</button>
+        </div>
+      </section>
+      <section id="chat" aria-label="聊天内容" role="log" aria-relevant="additions" aria-live="polite" hidden></section>
+    </main>
+    <footer>
+      <button id="latest" aria-label="回到最新消息" hidden><i data-icon="ArrowDown"></i></button>
+      <div id="notice" role="status" hidden></div>
+      <form id="composer">
+        <textarea id="text" rows="1" maxlength="600" autocomplete="off" aria-label="输入消息，最多 600 个字" placeholder="和择好说说话…"></textarea>
+        <button type="button" class="action" id="mic" aria-label="语音输入"><i data-icon="Mic"></i></button>
+        <button class="action" id="send" aria-label="发送" hidden><i data-icon="ArrowUp"></i></button>
+        <button type="button" class="action" id="stop" aria-label="停止回复" hidden><i data-icon="Square"></i></button>
+      </form>
+      <div id="status">演示模式 · 预设回复，聊天内容只在本页显示</div>
+    </footer>
+  </div>
+  <dialog id="sheet" aria-labelledby="heading">
+    <div class="sheetTop">
+      <h2 id="heading">聊天设置</h2>
+      <button id="close" aria-label="关闭"><i data-icon="X"></i></button>
+    </div>
+    <div id="panel"></div>
+  </dialog>
+  <noscript>请用支持 JavaScript 的浏览器打开。</noscript>
+</body>
+</html>

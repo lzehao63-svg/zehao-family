@@ -1,0 +1,10 @@
+.env*
+*.key
+*.pem
+*.log
+*.local
+.DS_Store
+node_modules/
+dist/
+private/
+secrets/
