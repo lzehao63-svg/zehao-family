@@ -65,7 +65,7 @@ sheet.onclick=e=>{
 }
 const demo=window.ZEHAO_DEMO
 if(demo){
-  $('identity').textContent='择好 AI 分身 · 演示'
+  $('identity').textContent='儿子 · AI 分身 · 演示'
   $('demo').hidden=false
 }
 let speech={}, speakingMode=false, working=false
@@ -185,7 +185,12 @@ $('mic').onclick=()=>{
 $('record').onclick=listen
 window.addEventListener('voice-limit',()=>{if(voice && recording===voice && !working)listen()})
 
-const names = {dad:'爸爸',mom:'妈妈',ai:'择好'}
+// Display names belong to the viewer. Stored author IDs and message text stay unchanged.
+const avatarInitial = {dad:'爸',mom:'妈',ai:'儿'}
+const relativeName = {dad:'老公',mom:'老婆',ai:'儿子'}
+function displayName(author){
+  return author===session?'我':relativeName[author]
+}
 const requests=new Set()
 const bottom=()=>main.scrollHeight-main.scrollTop-main.clientHeight<68
 function scrollDown(smooth=false){
@@ -247,14 +252,14 @@ function viewer(src,title,controls=[]){
   sheet.classList.add('viewer')
 }
 function avatar(author){
-  const el=element(author==='ai'?'button':'div','avatar '+author,names[author][0])
+  const el=element(author==='ai'?'button':'div','avatar '+author,avatarInitial[author])
   if(author==='ai'){
     const img=element('img')
     img.src=demo?demo.avatar:'./api/avatar'
     img.alt=''
     img.onerror=()=>img.remove()
-    el.setAttribute('aria-label','查看择好头像')
-    el.onclick=()=>viewer(img.src,'择好 AI 分身')
+    el.setAttribute('aria-label','查看儿子头像')
+    el.onclick=()=>viewer(img.src,'儿子 · AI 分身')
     el.append(img)
   }else el.setAttribute('aria-hidden','true')
   return el
@@ -400,10 +405,10 @@ function message({id,text,author,at,image,voice:isVoice},animate){
   const content=element('div','content')
   const time=element('time','',timestamp(at))
   time.dateTime=new Date(at).toISOString()
-  if(!own)content.append(element('div','byline',names[author]))
+  if(!own)content.append(element('div','byline',displayName(author)))
   if(image){
     const photo=element('button','photo'), img=element('img')
-    img.alt=names[author]+'发的图片'
+    img.alt=displayName(author)+'发的图片'
     img.decoding='async'
     img.loading='lazy'
     img.src=demo?demo.image(id):'./api/image/'+id
@@ -420,7 +425,7 @@ function message({id,text,author,at,image,voice:isVoice},animate){
   }else if(text==='图片已删除') content.append(element('p','deleted',text))
   else if(!demo && voice && author==='ai' && isVoice===true)voiceBubble(content,id,text)
   else content.append(textBubble(id,text,author))
-  row.setAttribute('aria-label',names[author])
+  row.setAttribute('aria-label',displayName(author))
   row.append(time,avatar(author),content)
   return row
 }
@@ -655,7 +660,7 @@ function confirmForget(m){
   open('确认忘掉？',element('p','',m.text),element('p','','全家都会失去这条记忆，原来的聊天消息仍会保留。'),error,remove,button('取消',()=>memories(),null,'cancel'))
 }
 async function memories(status=''){
-  const field=element('textarea'),label=element('label','','想让择好记住什么？'),error=alertBox()
+  const field=element('textarea'),label=element('label','','想让儿子记住什么？'),error=alertBox()
   label.htmlFor=field.id='memoText'
   field.maxLength=120
   field.rows=2
@@ -680,7 +685,7 @@ async function memories(status=''){
     const result=await api('memories')
     if(!list.isConnected || !session) return
     list.replaceChildren(...result.memories.map(m=>{
-      const item=element('article','memo'),top=element('div','',names[m.author]+' · '+timestamp(m.at))
+      const item=element('article','memo'),top=element('div','',displayName(m.author)+' · '+timestamp(m.at))
       if(m.author===session) top.append(button('忘掉',()=>confirmForget(m),'Trash2','danger'))
       item.append(top,element('p','',m.text))
       return item
@@ -710,7 +715,7 @@ function settings(){
   const members=element('div','members')
   for(const who of ['dad','mom','ai']){
     const person=element('div')
-    person.append(avatar(who),element('p','',names[who]+(who===session?'（我）':who==='ai'?' AI 分身':'')))
+    person.append(avatar(who),element('p','',displayName(who)+(who==='ai'?' · AI 分身':'')))
     members.append(person)
   }
   open('聊天设置',members,size,button('家庭记忆',()=>memories(),'NotebookPen','option'),
